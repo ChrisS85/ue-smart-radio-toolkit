@@ -1120,7 +1120,8 @@ function _watchStation(self, player, station, song, generation)
 		self.stationTimer:stop()
 		self.stationTimer = nil
 	end
-	local seen, over = false, false
+	local seen, over, quiet = false, false, 0
+	local lastPosition, still = nil, 0
 	local timer
 	timer = Timer(1000, function()
 		if self.stationTimer ~= timer or self.queueGeneration ~= generation then
@@ -1135,13 +1136,41 @@ function _watchStation(self, player, station, song, generation)
 			if self.stationTimer == timer then self.stationTimer = nil end
 			return
 		end
-		-- read every tick: a length learned after the handoff (the renderer's
-		-- tracks carry none in their metadata) has to take effect
+		-- read every tick: a length learned after the handoff (a controller's
+		-- metadata carries none) has to take effect
 		local duration = tonumber(song.duration) or 0
 		local position = (tonumber(cur.position_ms) or 0) / 1000
-		local nearEnd = (duration > 0 and position >= duration - 8) or
-			(duration <= 0 and player.episodeEOF == true)
-		if player.playbackActive then
+		--[[ Without a length, "the file was read to its end" is not "the audio ended":
+		the decoder reads ahead into the output buffer (20 s of it), so episodeEOF
+		arrives long before the sound does. That ended a 45 s file after 18 s, which
+		also made the renderer report STOPPED and a controller move on. The end is
+		there when the file has been read and the position stops moving.
+		--]]
+		if lastPosition and math.abs(position - lastPosition) < 0.5 then
+			still = still + 1
+		else
+			still = 0
+		end
+		lastPosition = position
+		local nearEnd
+		if duration > 0 then
+			nearEnd = position >= duration - 8
+		else
+			nearEnd = player.episodeEOF == true and still >= 3
+		end
+
+		--[[ The player's own state decides, not playbackActive
+
+		playbackActive drops out for a tick while the decoder drains and refills, and
+		this watch read that one tick as "the track is over": it set the applet's
+		last event to "stopped" and stopped watching, so the renderer reported
+		STOPPED while the audio played on -- and a controller that cannot see a
+		length takes that for the end of the track and moves on. Only a state that
+		stays stopped or failed for a few ticks counts.
+		--]]
+		local state = player.state
+		if state == "PLAYING" or (player.playbackActive and state ~= "PAUSED") then
+			quiet = 0
 			if not seen then
 				seen = true
 				self.currentSong = song
@@ -1161,25 +1190,30 @@ function _watchStation(self, player, station, song, generation)
 			end
 			return
 		end
-		-- the player is not playing this station
+
+		-- not playing: starting, paused, draining or finished
+		if state == "STOPPED" or state == "FAILED" then
+			quiet = quiet + 1
+		else
+			quiet = 0
+		end
+		if quiet < 3 then
+			return
+		end
+		timer:stop()
+		if self.stationTimer == timer then self.stationTimer = nil end
 		if seen then
-			-- it stopped: at the end of the file, or because it was stopped by hand
-			timer:stop()
-			if self.stationTimer == timer then self.stationTimer = nil end
 			if nearEnd then
 				_advanceQueue(self, generation)
 			else
+				-- a stop by hand: the queue state belongs to whoever stopped it
 				lastEvent = "stopped"
 			end
 			return
 		end
 		-- never started: the stream itself failed
-		if player.state == "FAILED" or (player.state == "STOPPED" and not player.pendingStation) then
-			timer:stop()
-			if self.stationTimer == timer then self.stationTimer = nil end
-			self.pendingSong, self.pendingQueueIndex = nil, nil
-			self:_playFailed("stream unavailable (nothing received)")
-		end
+		self.pendingSong, self.pendingQueueIndex = nil, nil
+		self:_playFailed("stream unavailable (nothing received)")
 	end)
 	self.stationTimer = timer
 	timer:start()
