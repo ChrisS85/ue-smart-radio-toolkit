@@ -354,7 +354,7 @@ const QUIET: u64 = 20;
 /// As `login`; `quiet`: a longer silence for a connection that is worth keeping (a backup's).
 async fn login_for(address: Ipv4Addr, password: &str, quiet: u64) -> Result<Session, LinkError> {
     let config = Arc::new(client::Config { inactivity_timeout: Some(Duration::from_secs(quiet)), preferred: preferred(), ..Default::default() });
-    let connect = client::connect(config, (address, 22), Accept);
+    let connect = client::connect(config, (address, ssh_port(address)), Accept);
     // 30 s: the last Logitech firmware's dropbear 0.49 waits about 9 s before its first line,
     // then the old key exchange is slow on the radio's processor
     let mut session = match tokio::time::timeout(Duration::from_secs(30), connect).await {
@@ -563,8 +563,16 @@ pub fn rename(address: Ipv4Addr, password: &str, expected: &Identity, name: &str
 
 #[cfg(test)]
 mod send_tests;
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod update_tests;
+
+/// The port a radio's Remote Login (SSH) answers on; a test's stand-in radio has its own.
+#[cfg(not(test))]
+fn ssh_port(_: Ipv4Addr) -> u16 {
+    22
+}
+#[cfg(test)]
+use update_tests::ssh_port;
 
 #[cfg(test)]
 mod tests {

@@ -1,12 +1,19 @@
 // update_tests.rs - a whole firmware update by a copied file, over real SSH connections on this PC: a small server plays the radio (its answers to the Toolkit's commands, the updater's volumes, the restart, the new firmware), and firmware::send, watch and take_off run against it
-// Windows only: port 22 of a loopback address is anyone's there and only root's on Linux.
+// The tests' radios listen on a free port: port 22 can be taken or refused.
 use super::*;
 use crate::firmware::{self, Ended, Watched};
 use russh::server::{self, Auth, ChannelOpenHandle, Msg};
 use russh::{Channel, ChannelId};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
+
+/// The ports of the stand-in radios, by their addresses.
+static PORTS: Mutex<BTreeMap<Ipv4Addr, u16>> = Mutex::new(BTreeMap::new());
+
+pub fn ssh_port(address: Ipv4Addr) -> u16 {
+    PORTS.lock().unwrap().get(&address).copied().unwrap_or(22)
+}
 
 /// The radio's side: what it holds and has been asked.
 #[derive(Default)]
@@ -149,6 +156,11 @@ impl server::Handler for Radio {
 
 /// A radio at an address of this PC that nothing else uses; it answers for as long as the test's process runs.
 fn radio(last: u8, state: State) -> (Ipv4Addr, Arc<Mutex<State>>) {
+    radio_on(0, last, state)
+}
+
+/// The same on a port of its own; 0: any free one.
+fn radio_on(port: u16, last: u8, state: State) -> (Ipv4Addr, Arc<Mutex<State>>) {
     let address = Ipv4Addr::new(127, 77, 0, last);
     let state = Arc::new(Mutex::new(state));
     let (theirs, (ready, up)) = (state.clone(), std::sync::mpsc::channel());
@@ -156,7 +168,8 @@ fn radio(last: u8, state: State) -> (Ipv4Addr, Arc<Mutex<State>>) {
         tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async move {
             let key = russh::keys::PrivateKey::from(russh::keys::ssh_key::private::Ed25519Keypair::from_seed(&[7; 32]));
             let config = Arc::new(server::Config { keys: vec![key], ..Default::default() });
-            let listener = tokio::net::TcpListener::bind((address, 22)).await.expect("port 22 of a loopback address");
+            let listener = tokio::net::TcpListener::bind((address, port)).await.expect("a port of a loopback address");
+            PORTS.lock().unwrap().insert(address, listener.local_addr().unwrap().port());
             ready.send(()).unwrap();
             loop {
                 let (stream, _) = listener.accept().await.unwrap();
@@ -330,7 +343,7 @@ fn a_served_firmware_is_followed_to_its_end() {
 }
 
 /// Not a test: two radios that answer for UESR_PLAY_SECONDS, for trying the finished program on them. 127.77.0.11 takes
-/// an update and restarts; 127.77.0.12 lists it and nobody starts it. At the end it prints what each was left with.
+/// an update and restarts; 127.77.0.12 lists it and nobody starts it. The program looks for them on port 22. At the end it prints what each was left with.
 #[test]
 #[ignore]
 fn play_two_radios() {
@@ -338,7 +351,7 @@ fn play_two_radios() {
     let both = "cramfs_upg kernel_upg ";
     let mut looks = vec![Volumes(""); 6];
     looks.extend([Volumes("kernel_upg "), Volumes(both), Volumes(both), Volumes(""), Restart("9.0.2 r17164"), Started(25, "returns at the next restart (firmware 9.0.2 r17164)"), Started(29, "returns at the next restart (firmware 9.0.2 r17164)"), Restart("9.0.2 r17164"), Started(30, "in place"), Started(70, "in place")]);
-    let radios = [radio(11, running("9.0.2 r17160", looks)), radio(12, running("9.0.2 r17160", vec![Volumes("")]))];
+    let radios = [radio_on(22, 11, running("9.0.2 r17160", looks)), radio_on(22, 12, running("9.0.2 r17160", vec![Volumes("")]))];
     let seconds = std::env::var("UESR_PLAY_SECONDS").ok().and_then(|s| s.parse().ok()).unwrap_or(30);
     std::thread::sleep(std::time::Duration::from_secs(seconds));
     for (address, state) in radios {
