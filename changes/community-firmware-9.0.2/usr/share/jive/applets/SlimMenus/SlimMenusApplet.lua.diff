@@ -1,6 +1,6 @@
-# SlimMenusApplet.lua.diff: the changes from community-firmware-9.0.2 9.0.2 r17160, /usr/share/jive/applets/SlimMenus/SlimMenusApplet.lua, to the published standaloneradioapps-1.0.14/payload/mnt/sbdata/applets/SlimMenus/SlimMenusApplet.lua
+# SlimMenusApplet.lua.diff: the changes from community-firmware-9.0.2 9.0.2 r17160, /usr/share/jive/applets/SlimMenus/SlimMenusApplet.lua, to the published standaloneradioapps-1.0.16/payload/mnt/sbdata/applets/SlimMenus/SlimMenusApplet.lua
 --- a/usr/share/jive/applets/SlimMenus/SlimMenusApplet.lua
-+++ b/standaloneradioapps-1.0.14/payload/mnt/sbdata/applets/SlimMenus/SlimMenusApplet.lua
++++ b/standaloneradioapps-1.0.16/payload/mnt/sbdata/applets/SlimMenus/SlimMenusApplet.lua
 @@ -7,6 +7,7 @@
  local math                   = require("math")
  local table                  = require("jive.utils.table")

@@ -2,12 +2,12 @@
 # Origins and changes
 
 This folder records the origin of every file in the three package zips and of every package the Toolkit is built from,
-and shows every change made to upstream code. The three package zips are files of the GitHub Release v1.1.1
-(https://github.com/HieronymusFox/ue-smart-radio-toolkit/releases/tag/v1.1.1); download them into `release/` to check.
+and shows every change made to upstream code. The three package zips are files of the GitHub Release v1.1.2
+(https://github.com/HieronymusFox/ue-smart-radio-toolkit/releases/tag/v1.1.2); download them into `release/` to check.
 
 | File | Contents |
 |---|---|
-| `MANIFEST.tsv` | One row per file of `standaloneradioapps-1.0.14.zip`, `wifi-2.2.1.383_hf.zip` and `kernel-1.0.7.zip`, and one row per package of `source/toolkit/Cargo.lock`. |
+| `MANIFEST.tsv` | One row per file of `standaloneradioapps-1.0.16.zip`, `wifi-2.2.1.385_hf.zip` and `kernel-1.0.9.zip`, and one row per package of `source/toolkit/Cargo.lock`. |
 | `SOURCES.tsv` | The upstream source files that are changed and compiled into a released program (they are not shipped as files). |
 | `<component>/<original path>.diff` | One unified diff per changed upstream file: the original on the `---` side, the published file on the `+++` side. |
 | `../source/build/check_changes.py` | Checks this record against the zips and the originals. |
@@ -29,7 +29,7 @@ crates.io packages (`upstream`) and 3 workspace crates (`ours`) for the Toolkit.
 
 | Component | Version | Origin | License | Changed | Where the changes are |
 |---|---|---|---|---|---|
-| Community Firmware | 9.0.2 r17160, `baby_9.0.2_r17160.bin` (SHA-256 `c091f0e4…98b4`) inside `baby_9.0.2_r17160.zip` (SHA-256 `8fbe5c8c…2382`), built from SqueezeOS commit `dc63ce3d` | https://sourceforge.net/projects/lmsclients/files/squeezeos/baby_9.0.2_r17160.zip/download | As stated in its files | Yes: 12 applet files, `ImageViewer/ImageSourceServer.lua` (by Standalone Base's own `patch-squeezeplay-artwork.sh`), 10 files of `/usr/share/jive/jive`, `/etc/watchdog.conf`, `/lib/atheros/loadAR6000l.sh`, `/etc/init.d/wlan`, `/etc/network/wpa_action`; the kernel configuration differs only in its date line | `community-firmware-9.0.2/` |
+| Community Firmware | 9.0.2 r17160, `baby_9.0.2_r17160.bin` (SHA-256 `c091f0e4…98b4`), built from SqueezeOS commit `dc63ce3d` | https://gitlab.com/ralph_irving/lms-community-firmware-beta/-/raw/4d5873835ddfa7aa97fb3bfc081942d454ad759a/public/update/firmware/latest/baby_9.0.2_r17160.bin | As stated in its files | Yes: 12 applet files, `ImageViewer/ImageSourceServer.lua` (by Standalone Base's own `patch-squeezeplay-artwork.sh`), 10 files of `/usr/share/jive/jive`, `/etc/watchdog.conf`, `/lib/atheros/loadAR6000l.sh`, `/etc/init.d/wlan`, `/etc/network/wpa_action`; the kernel configuration differs only in its date line | `community-firmware-9.0.2/` |
 | BusyBox in that firmware | 1.18.5 (its version string) | the firmware's `/bin/busybox` | GPL-2.0 | Binary patch of `udhcp_get_option` | `source/apps/firmware-patches/busybox_udhcp_get_option.S`, `source/build/build_patches.py` |
 | `jive_alsa` in that firmware | as in 9.0.2 r17160 | the firmware's `/usr/bin/jive_alsa` | As stated in the firmware | Binary patch: a failed audio open is retried | `source/build/build_patches.py` |
 | Linux kernel | 2.6.26.8-rt16 as built for that firmware (`zImage`, shipped unchanged as `Image.original`) | https://cdn.kernel.org/pub/linux/kernel/v2.6/linux-2.6.26.tar.xz and SqueezeOS `src/imx25/patches` at `dc63ce3d` | GPL-2.0 | Three patches | `source/kernel/source/kernel/` (`series`); `COPYING` is the kernel's own |
@@ -67,8 +67,7 @@ author's sources as checked out on Windows), the diff says so and applies to the
 The script reads the three package zips from `release/` and stops with a message naming the Release page when one is
 missing. It takes each original from a `--local` folder (found by file name, checked by SHA-256; crate files by their
 `Cargo.lock` checksum), from a `--git` clone, or downloads it from its address in `source/build/deps_changes.json`
-(the firmware image as `build_patches.py` takes it: `release/baby_9.0.2_r17160.bin` when present, else out of the
-published zip), and prints
+(the firmware image as `build_patches.py` takes it: `release/baby_9.0.2_r17160.bin` when present), and prints
 one line per check: `ZIP` (the row's file is in its zip with that SHA-256), `COVER` (every file and every
 `Cargo.lock` package has a row), `UPSTREAM` (an unchanged file equals its original), `DIFF` (a diff gives the published
 file), `BUILT` (the build script exists), `RECORD` (an author's release archive matches the author's own record). It

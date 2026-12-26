@@ -1,11 +1,11 @@
-# Release Notes — Standalone Radio Apps 1.0.14
+# Release Notes — Standalone Radio Apps 1.0.16
 
 | | |
 |---|---|
-| Version | 1.0.14 |
+| Version | 1.0.16 |
 | Supported devices | UE Smart Radio, Squeezebox Radio |
-| Required firmware | Community Firmware 9.0.2 r17160 |
-| Installation | UE Smart Radio Toolkit 1.0.50, or manually (see `README.md` in the package) |
+| Required firmware | Community Firmware 9.0.2 r17160 or newer |
+| Installation | UE Smart Radio Toolkit, or manually (see `README.md` in the package) |
 
 ## Summary
 
@@ -106,7 +106,7 @@ corrected versions.
 
 ## Component Versions
 
-Standalone Base 0.1.37, Standalone Radio 0.1.32, SiriusXM 0.1.71, iHeartRadio 0.1.18, Pandora 0.1.22, LiveOne 0.1.29,
+Standalone Base 0.1.38, Standalone Radio 0.1.32, SiriusXM 0.1.71, iHeartRadio 0.1.18, Pandora 0.1.22, LiveOne 0.1.29,
 AirPlay 0.1.46, SoundCloud 0.1.2, Bandcamp 0.1.2.
 
 ## Installation

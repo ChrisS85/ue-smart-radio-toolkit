@@ -1,6 +1,6 @@
-# StandaloneRadioApplet.lua.diff: the changes from standalone-radio-0.9.18 0.9.18, StandaloneRadioApplet.lua, to the published standaloneradioapps-1.0.14/payload/mnt/sbdata/applets/StandaloneRadio/StandaloneRadioApplet.lua
+# StandaloneRadioApplet.lua.diff: the changes from standalone-radio-0.9.18 0.9.18, StandaloneRadioApplet.lua, to the published standaloneradioapps-1.0.16/payload/mnt/sbdata/applets/StandaloneRadio/StandaloneRadioApplet.lua
 --- a/StandaloneRadioApplet.lua
-+++ b/standaloneradioapps-1.0.14/payload/mnt/sbdata/applets/StandaloneRadio/StandaloneRadioApplet.lua
++++ b/standaloneradioapps-1.0.16/payload/mnt/sbdata/applets/StandaloneRadio/StandaloneRadioApplet.lua
 @@ -1,4 +1,4 @@
 -local assert, io, ipairs, os, pairs, pcall, tostring = assert, io, ipairs, os, pairs, pcall, tostring
 +local assert, io, ipairs, os, pairs, pcall, tostring, type = assert, io, ipairs, os, pairs, pcall, tostring, type

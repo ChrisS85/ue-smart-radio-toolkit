@@ -3,6 +3,17 @@
 Each release of UE Smart Radio Toolkit and its packages, newest first. The downloads of each release are on its
 Release page; the full list of changes in each component is in its release notes in `release/`.
 
+## 1.1.2 (2026-12-26)
+
+The apps and kernel packages now install on Community Firmware 9.0.2 r17160 or newer. Wi-Fi returns automatically after a firmware update, and Wi-Fi power saving is off by default (previous power saving issues have been resolved). The Toolkit shows when portable mode is on, and requires confirmation before data is moved. New in the Toolkit: a check for online updates, a command line, numbered installation steps, and backups that continue after a lost connection.
+
+| Component | Version | Release notes |
+|---|---|---|
+| UE Smart Radio Toolkit | 1.1.72 | [`release/RELEASE_NOTES_Toolkit.md`](release/RELEASE_NOTES_Toolkit.md) |
+| Standalone Radio Apps | 1.0.16 | [`release/RELEASE_NOTES_Apps.md`](release/RELEASE_NOTES_Apps.md) |
+| Custom Wi-Fi Package | 2.2.1.385_hf | [`release/RELEASE_NOTES_Wifi.md`](release/RELEASE_NOTES_Wifi.md) |
+| Kernel Package | 1.0.9 | [`release/RELEASE_NOTES_Kernel.md`](release/RELEASE_NOTES_Kernel.md) |
+
 ## 1.1.1 (2026-12-21)
 
 Backup row: the text and the progress bar stay clear of the Stop button. No Stop button during a restore. The packages are unchanged.

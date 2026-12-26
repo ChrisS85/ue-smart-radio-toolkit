@@ -1,6 +1,6 @@
-# UserStations.lua.diff: the changes from standalone-radio-0.9.18 0.9.18, UserStations.lua, to the published standaloneradioapps-1.0.14/payload/mnt/sbdata/applets/StandaloneRadio/UserStations.lua
+# UserStations.lua.diff: the changes from standalone-radio-0.9.18 0.9.18, UserStations.lua, to the published standaloneradioapps-1.0.16/payload/mnt/sbdata/applets/StandaloneRadio/UserStations.lua
 --- a/UserStations.lua
-+++ b/standaloneradioapps-1.0.14/payload/mnt/sbdata/applets/StandaloneRadio/UserStations.lua
++++ b/standaloneradioapps-1.0.16/payload/mnt/sbdata/applets/StandaloneRadio/UserStations.lua
 @@ -178,6 +178,14 @@
  
  function UserStations:reload()

@@ -1,6 +1,6 @@
-# Resolver.lua.diff: the changes from standalone-radio-0.9.18 0.9.18, Resolver.lua, to the published standaloneradioapps-1.0.14/payload/mnt/sbdata/applets/StandaloneRadio/Resolver.lua
+# Resolver.lua.diff: the changes from standalone-radio-0.9.18 0.9.18, Resolver.lua, to the published standaloneradioapps-1.0.16/payload/mnt/sbdata/applets/StandaloneRadio/Resolver.lua
 --- a/Resolver.lua
-+++ b/standaloneradioapps-1.0.14/payload/mnt/sbdata/applets/StandaloneRadio/Resolver.lua
++++ b/standaloneradioapps-1.0.16/payload/mnt/sbdata/applets/StandaloneRadio/Resolver.lua
 @@ -1,6 +1,7 @@
  local setmetatable, tonumber, tostring, type = setmetatable, tonumber, tostring, type
  

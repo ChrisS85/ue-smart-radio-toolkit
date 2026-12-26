@@ -1,6 +1,6 @@
-# HttpTrace.lua.diff: the changes from standalone-base-0.7.0-baby 0.7.0, HttpTrace.lua, to the published standaloneradioapps-1.0.14/payload/mnt/sbdata/applets/StandaloneBase/HttpTrace.lua
+# HttpTrace.lua.diff: the changes from standalone-base-0.7.0-baby 0.7.0, HttpTrace.lua, to the published standaloneradioapps-1.0.16/payload/mnt/sbdata/applets/StandaloneBase/HttpTrace.lua
 --- a/HttpTrace.lua
-+++ b/standaloneradioapps-1.0.14/payload/mnt/sbdata/applets/StandaloneBase/HttpTrace.lua
++++ b/standaloneradioapps-1.0.16/payload/mnt/sbdata/applets/StandaloneBase/HttpTrace.lua
 @@ -12,8 +12,13 @@
      text = text:gsub("(https?://)[^/@]+@", "%1[redacted]@")
      return clean((text:gsub("[?#].*", "?[redacted]")))

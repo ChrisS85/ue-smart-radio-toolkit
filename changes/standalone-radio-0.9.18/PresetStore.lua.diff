@@ -1,6 +1,6 @@
-# PresetStore.lua.diff: the changes from standalone-radio-0.9.18 0.9.18, PresetStore.lua, to the published standaloneradioapps-1.0.14/payload/mnt/sbdata/applets/StandaloneRadio/PresetStore.lua
+# PresetStore.lua.diff: the changes from standalone-radio-0.9.18 0.9.18, PresetStore.lua, to the published standaloneradioapps-1.0.16/payload/mnt/sbdata/applets/StandaloneRadio/PresetStore.lua
 --- a/PresetStore.lua
-+++ b/standaloneradioapps-1.0.14/payload/mnt/sbdata/applets/StandaloneRadio/PresetStore.lua
++++ b/standaloneradioapps-1.0.16/payload/mnt/sbdata/applets/StandaloneRadio/PresetStore.lua
 @@ -102,6 +102,53 @@
  end
  

@@ -1,6 +1,6 @@
-# ChooseMusicSourceApplet.lua.diff: the changes from community-firmware-9.0.2 9.0.2 r17160, /usr/share/jive/applets/ChooseMusicSource/ChooseMusicSourceApplet.lua, to the published standaloneradioapps-1.0.14/payload/mnt/sbdata/applets/ChooseMusicSource/ChooseMusicSourceApplet.lua
+# ChooseMusicSourceApplet.lua.diff: the changes from community-firmware-9.0.2 9.0.2 r17160, /usr/share/jive/applets/ChooseMusicSource/ChooseMusicSourceApplet.lua, to the published standaloneradioapps-1.0.16/payload/mnt/sbdata/applets/ChooseMusicSource/ChooseMusicSourceApplet.lua
 --- a/usr/share/jive/applets/ChooseMusicSource/ChooseMusicSourceApplet.lua
-+++ b/standaloneradioapps-1.0.14/payload/mnt/sbdata/applets/ChooseMusicSource/ChooseMusicSourceApplet.lua
++++ b/standaloneradioapps-1.0.16/payload/mnt/sbdata/applets/ChooseMusicSource/ChooseMusicSourceApplet.lua
 @@ -50,6 +50,14 @@
  local jnt           = jnt
  local jiveMain      = jiveMain

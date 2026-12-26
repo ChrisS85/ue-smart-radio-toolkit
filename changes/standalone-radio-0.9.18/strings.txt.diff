@@ -1,6 +1,6 @@
-# strings.txt.diff: the changes from standalone-radio-0.9.18 0.9.18, strings.txt, to the published standaloneradioapps-1.0.14/payload/mnt/sbdata/applets/StandaloneRadio/strings.txt
+# strings.txt.diff: the changes from standalone-radio-0.9.18 0.9.18, strings.txt, to the published standaloneradioapps-1.0.16/payload/mnt/sbdata/applets/StandaloneRadio/strings.txt
 --- a/strings.txt
-+++ b/standaloneradioapps-1.0.14/payload/mnt/sbdata/applets/StandaloneRadio/strings.txt
++++ b/standaloneradioapps-1.0.16/payload/mnt/sbdata/applets/StandaloneRadio/strings.txt
 @@ -1,6 +1,10 @@
  STANDALONE_RADIO
 -	EN	Standalone Radio

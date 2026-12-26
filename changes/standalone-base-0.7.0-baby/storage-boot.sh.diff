@@ -1,6 +1,6 @@
-# storage-boot.sh.diff: the changes from standalone-base-0.7.0-baby 0.7.0, storage-boot.sh, to the published standaloneradioapps-1.0.14/payload/etc/standalonebase/storage-boot.sh
+# storage-boot.sh.diff: the changes from standalone-base-0.7.0-baby 0.7.0, storage-boot.sh, to the published standaloneradioapps-1.0.16/payload/etc/standalonebase/storage-boot.sh
 --- a/storage-boot.sh
-+++ b/standaloneradioapps-1.0.14/payload/etc/standalonebase/storage-boot.sh
++++ b/standaloneradioapps-1.0.16/payload/etc/standalonebase/storage-boot.sh
 @@ -1,6 +1,18 @@
  #!/bin/sh
  # Fail-open early boot activation of the existing, validated sbdata volume.
@@ -20,7 +20,20 @@
  
  ROOT=${SB_STORAGE_ROOT:-}
  test -n "$ROOT" || PATH=/sbin:/bin:/usr/sbin:/usr/bin
-@@ -15,6 +27,15 @@
+@@ -9,12 +21,28 @@
+ test -f "$MODULE" || MODULE=$ROOT/mnt/storage/sbubifs-authorized.ko
+ test -x "$HELPER" || HELPER=$ROOT/usr/share/jive/applets/StandaloneBase/sb-storage-helper
+ VOLUME=$ROOT/sys/class/ubi/ubi0_5
++# the volume is known by its name; it has number 5 unless something else had that number when it was made
++for v in "$ROOT"/sys/class/ubi/ubi0_*; do
++    name=
++    test -r "$v/name" && read -r name <"$v/name"
++    test "$name" = sbdata && VOLUME=$v
++done
++NODE=/dev/${VOLUME##*/}
+ MOUNT=$ROOT/mnt/sbdata
+ SOURCE=$MOUNT/applets
+ TARGET=$ROOT/usr/share/jive/applets
  MOUNTS=$ROOT/proc/mounts
  FILESYSTEMS=$ROOT/proc/filesystems
  REBOOT_MARKER=$ROOT/mnt/storage/standalonebase/extended-storage-reboot-required
@@ -36,7 +49,7 @@
  
  log() {
      echo "StandaloneBase Extended Storage: $*" >&2
-@@ -35,8 +56,27 @@
+@@ -35,20 +63,39 @@
  
  fail_open() {
      log "activation skipped: $*"
@@ -44,8 +57,8 @@
 +    test "${COUNTED:-0}" = 1 && rm -f "$COUNT" 2>/dev/null && sync
      cleanup
      exit 0
-+}
-+
+ }
+ 
 +# Puts the firmware's own audio program (jive_alsa) back from the kept copy.
 +# Only a copy whose md5 is the stock one is used, and the swap is a rename.
 +md5_of() {
@@ -61,10 +74,45 @@
 +        mv -f "$ALSA.stock-new" "$ALSA" && sync && return 0
 +    rm -f "$ALSA.stock-new" 2>/dev/null
 +    return 1
++}
++
+ log "activation started: checking existing volume and boot prerequisites"
+-test -r "$VOLUME/name" || fail_open "UBI0 volume ID 5 is absent"
+-test "$(cat "$VOLUME/name" 2>/dev/null)" = sbdata || fail_open "UBI0 volume ID 5 is not named sbdata"
++test -r "$VOLUME/name" || fail_open "there is no volume named sbdata"
++test "$(cat "$VOLUME/name" 2>/dev/null)" = sbdata || fail_open "there is no volume named sbdata"
+ test "$(cat "$VOLUME/type" 2>/dev/null)" = dynamic || fail_open "sbdata is not dynamic"
+ test "$(cat "$VOLUME/corrupted" 2>/dev/null)" = 0 || fail_open "sbdata is corrupt or unreadable"
+ test "$(cat "$VOLUME/upd_marker" 2>/dev/null)" = 0 || fail_open "sbdata update marker is set"
+ 
+ volume_mount() {
+-    awk -v target="$1" -v kind="$2" '
+-        $2 == target && ($1 == "ubi0:sbdata" || $1 == "/dev/ubi0_5") && $3 == kind { ok=1 }
++    awk -v target="$1" -v kind="$2" -v node="$NODE" '
++        $2 == target && ($1 == "ubi0:sbdata" || $1 == node) && $3 == kind { ok=1 }
+         END { exit !ok }' "$MOUNTS" 2>/dev/null
  }
  
- log "activation started: checking existing volume and boot prerequisites"
-@@ -92,6 +132,26 @@
+@@ -67,14 +114,16 @@
+ if mounted_at "$MOUNT" && ! volume_mount "$MOUNT" "$KIND"; then
+     fail_open "mountpoint occupied by a different filesystem or volume"
+ fi
+-if ! mounted_at "$MOUNT" && awk -v target="$MOUNT" '
+-    ($1 == "ubi0:sbdata" || $1 == "/dev/ubi0_5") && $2 != target {found=1}
++if ! mounted_at "$MOUNT" && awk -v target="$MOUNT" -v node="$NODE" '
++    ($1 == "ubi0:sbdata" || $1 == node) && $2 != target {found=1}
+     END {exit !found}' "$MOUNTS"; then
+     fail_open "sbdata is already mounted elsewhere"
+ fi
+ if test "$KIND" = sbubifs && ! volume_mount "$MOUNT" sbubifs; then
+     # Never try this old module on an unknown firmware/kernel ABI. Native
+     # capability takes precedence, and a native mount failure never falls back.
++    # The module takes volume 5 only.
++    test "$NODE" = /dev/ubi0_5 || fail_open "the legacy driver needs the volume to have number 5"
+     case $(sed -n '1p' "$ROOT/etc/squeezeos.version" 2>/dev/null) in
+         '7.7.2 r9663'|'7.7.3 r16676'|'9.0.1 r17084'|'9.0.2 r17146') ;;
+         *) fail_open "legacy driver compatibility is not established for this firmware" ;;
+@@ -92,6 +141,26 @@
      grep -q '^[[:space:]]*nodev[[:space:]]*sbubifs$' "$FILESYSTEMS" || fail_open "sbubifs did not register"
  fi
  
@@ -91,7 +139,7 @@
  if ! mounted_at "$MOUNT"; then
      log "mounting existing sbdata volume"
      mkdir -p "$MOUNT" || fail_open "cannot create mount point"
-@@ -100,10 +160,63 @@
+@@ -100,10 +169,63 @@
  fi
  volume_mount "$MOUNT" "$KIND" || fail_open "sbdata mount verification failed"
  
@@ -155,7 +203,7 @@
  
  if ! mounted_at "$TARGET"; then
      log "activating extended applet tree with bind mount"
-@@ -116,6 +229,64 @@
+@@ -116,6 +238,64 @@
  fi
  test -d "$TARGET/StandaloneBase" || fail_open "post-bind StandaloneBase check failed"
  

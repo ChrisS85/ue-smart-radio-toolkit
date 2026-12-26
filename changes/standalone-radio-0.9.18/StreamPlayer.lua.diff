@@ -1,6 +1,6 @@
-# StreamPlayer.lua.diff: the changes from standalone-radio-0.9.18 0.9.18, StreamPlayer.lua, to the published standaloneradioapps-1.0.14/payload/mnt/sbdata/applets/StandaloneRadio/StreamPlayer.lua
+# StreamPlayer.lua.diff: the changes from standalone-radio-0.9.18 0.9.18, StreamPlayer.lua, to the published standaloneradioapps-1.0.16/payload/mnt/sbdata/applets/StandaloneRadio/StreamPlayer.lua
 --- a/StreamPlayer.lua
-+++ b/standaloneradioapps-1.0.14/payload/mnt/sbdata/applets/StandaloneRadio/StreamPlayer.lua
++++ b/standaloneradioapps-1.0.16/payload/mnt/sbdata/applets/StandaloneRadio/StreamPlayer.lua
 @@ -17,20 +17,46 @@
  local OpmlClient = require("applets.StandaloneRadio.OpmlClient")
  local HlsMetadata = require("applets.StandaloneRadio.HlsMetadata")
