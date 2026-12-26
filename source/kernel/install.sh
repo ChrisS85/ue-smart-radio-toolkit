@@ -72,6 +72,17 @@ node_of() {
 	fi
 }
 
+fw_fits() {
+	# firmware $1 ("9.0.2 r17164") is $2 or newer, by its four numbers; 10 and later is the UE Smart Radio's own line
+	echo "$1|$2" | awk -F'|' '{
+		x = $1; y = $2
+		gsub(/[^0-9]+/, " ", x); gsub(/[^0-9]+/, " ", y)
+		if (split(x, a, " ") < 4 || split(y, b, " ") < 4 || a[1] + 0 >= 10) exit 1
+		for (i = 1; i <= 4; i++) { if (a[i] + 0 > b[i] + 0) exit 0; if (a[i] + 0 < b[i] + 0) exit 1 }
+		exit 0
+	}'
+}
+
 # the md5 of the first $2 bytes of volume $1
 vol_md5() {
 	node_of $1
@@ -88,6 +99,13 @@ holds() {
 	elif [ -n "$EARLIER_MD5" ] && [ "`vol_md5 $1 $EARLIER_SIZE`" = "$EARLIER_MD5" ]; then IS=modified
 	elif [ -n "$EARLIER2_MD5" ] && [ "`vol_md5 $1 $EARLIER2_SIZE`" = "$EARLIER2_MD5" ]; then IS=modified
 	elif [ "`vol_md5 $1 $OWN_SIZE`" = "$OWN_MD5" ]; then IS=original
+	elif [ "$fw" != "$FIRMWARE" ] && [ "`vol_md5 $1 $OWN_CODE_SIZE`" = "$OWN_CODE_MD5" ]; then
+		# 1.0.8: a newer firmware's own kernel, the same one built again: the same code up to its build line, which
+		# begins there and names the kernel that runs
+		IS=original
+		node_of $1
+		OWN_UNAME=`dd if=$NODE bs=4096 skip=\`expr $OWN_CODE_SIZE / 4096\` count=2 2>/dev/null | tail -c +\`expr $OWN_CODE_SIZE % 4096 + 1\` | head -c 80 | sed -n 1p`
+		[ -n "$R" ] || rm -f $NODE
 	else IS=unknown
 	fi
 }
@@ -121,11 +139,13 @@ check() {
 	VER=`value version`; SIZE=`value size`; MD5=`value md5`; UNAME=`value uname`
 	OWN_SIZE=`value own_size`; OWN_MD5=`value own_md5`; OWN_UNAME=`value own_uname`; FIRMWARE=`value firmware`
 	EARLIER_SIZE=`value earlier_size`; EARLIER_MD5=`value earlier_md5`; EARLIER_UNAME=`value earlier_uname`
+	OWN_CODE_SIZE=`value own_code_size`; OWN_CODE_MD5=`value own_code_md5`
 	EARLIER2_SIZE=`value earlier2_size`; EARLIER2_MD5=`value earlier2_md5`; EARLIER2_UNAME=`value earlier2_uname`
-	[ -n "$SIZE" ] && [ -n "$MD5" ] && [ -n "$OWN_SIZE" ] && [ -n "$OWN_MD5" ] || stop "VERSION is not complete"
+	[ -n "$SIZE" ] && [ -n "$MD5" ] && [ -n "$OWN_SIZE" ] && [ -n "$OWN_MD5" ] && [ -n "$OWN_CODE_SIZE" ] && [ -n "$OWN_CODE_MD5" ] || stop "VERSION is not complete"
 	grep -q -E 'Hardware[[:space:]]*:[[:space:]]*(Baby|Logitech MX25 Baby Board)' $R/proc/cpuinfo 2>/dev/null || stop "this is not a Squeezebox Radio or UE Smart Radio"
 	fw=`head -1 $R/etc/squeezeos.version 2>/dev/null`
-	[ "$fw" = "$FIRMWARE" ] || stop "these kernels are made for firmware $FIRMWARE; the radio has \"$fw\""
+	# 1.0.8: the firmware the kernels were made for is the oldest they go on; a newer one is judged by its own kernel
+	fw_fits "$fw" "$FIRMWARE" || stop "The kernel package requires Community Firmware $FIRMWARE or newer. Install the required firmware first."
 	! grep -q cramfs_bak $R/proc/cmdline 2>/dev/null || stop "the radio is running its backup firmware; start it normally first"
 	for t in ubimkvol ubiupdatevol ubirename ubirmvol; do
 		[ -x $UBI/$t ] || stop "the flash tool $t is missing"
@@ -136,6 +156,10 @@ check() {
 	K=`vol_of kernel`
 	[ -n "$K" ] || stop "the radio has no volume named kernel"
 	holds $K
+	# a newer firmware with another kernel: its drivers and scripts may need what the package's kernels do not have
+	if [ $IS = unknown ] && [ "$fw" != "$FIRMWARE" ] && [ $MODE != state ]; then
+		stop "The firmware contains a kernel that this package does not support. A newer kernel package is required."
+	fi
 	EARLIER_LINE="the radio has an earlier build of the $MOD_NAME; installing puts the build of package $VER on it"
 }
 
@@ -247,8 +271,8 @@ check
 case $MODE in
 state) state ;;
 check)
-	if [ $IS = modified ] && [ -z "$EXACT" ]; then say "checks passed: firmware $FIRMWARE; $EARLIER_LINE"
-	else say "checks passed: firmware $FIRMWARE; the radio has `name_of $IS`"
+	if [ $IS = modified ] && [ -z "$EXACT" ]; then say "checks passed: firmware $fw; $EARLIER_LINE"
+	else say "checks passed: firmware $fw; the radio has `name_of $IS`"
 	fi
 	state ;;
 put) put $WANT ;;

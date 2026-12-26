@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| Version | 1.0.7 |
+| Version | 1.0.9 |
 | Supported devices | UE Smart Radio, Squeezebox Radio |
-| Required firmware | Community Firmware 9.0.2 r17160, SSH enabled |
+| Required firmware | Community Firmware 9.0.2 r17160 or newer, SSH enabled |
 
 ## Overview
 
@@ -12,8 +12,8 @@ This package installs one of two Linux 2.6.26.8-rt16 kernels:
 
 | Kernel | Description |
 |---|---|
-| Modified kernel 1.0.7 (2.6.26.8-rt16 hf) | The Community Firmware 9.0.2 kernel with three corrections to SDIO interrupt handling, the interface used by the Wi-Fi chip. Tested with the Custom Wi-Fi Package; not tested with the firmware's own Wi-Fi driver. |
-| Community 9.0.2 kernel (Original) | The unmodified kernel supplied with Community Firmware 9.0.2. |
+| Modified kernel 1.0.9 (2.6.26.8-rt16 hf) | The Community Firmware 9.0.2 r17160 kernel with three corrections to SDIO interrupt handling, the interface used by the Wi-Fi chip. Tested with the Custom Wi-Fi Package; not tested with the firmware's own Wi-Fi driver. |
+| Community 9.0.2 kernel (Original) | The unmodified kernel supplied with Community Firmware 9.0.2 r17160. |
 
 The Modified kernel is optional. The Custom Wi-Fi Package works with either kernel: its driver contains workarounds for
 the same defects, and the Modified kernel corrects them in the kernel itself.
@@ -25,17 +25,17 @@ firmware. See "Recovery".
 
 ### UE Smart Radio Toolkit
 
-1. Copy `kernel-1.0.7.zip` to the Toolkit's Packages folder.
+1. Copy `kernel-1.0.9.zip` to the Toolkit's Packages folder.
 2. Select the radio. On the Kernel card, click Select package and choose a kernel.
 3. Click the Install button. The radio restarts when the installation is complete.
 
 ### Manual
 
-Unpack `kernel-1.0.7.zip`, copy the folder `kernel-1.0.7` to the radio and run the installer:
+Unpack `kernel-1.0.9.zip`, copy the folder `kernel-1.0.9` to the radio and run the installer:
 
-    scp -O -r kernel-1.0.7 root@<radio address>:/tmp/
+    scp -O -r kernel-1.0.9 root@<radio address>:/tmp/
     ssh root@<radio address>
-    cd /tmp/kernel-1.0.7
+    cd /tmp/kernel-1.0.9
     sh install.sh --check
     sh install.sh
     reboot
@@ -62,7 +62,8 @@ or the boot loader.
 
 The installer stops without making changes if:
 
-- the firmware is not Community Firmware 9.0.2 r17160;
+- the firmware is older than Community Firmware 9.0.2 r17160, or is the UE Smart Radio firmware;
+- a newer firmware has a kernel that this package does not support. A newer version of the package is then required;
 - the installed kernel is neither of the two and `--accept-unknown` is not given;
 - the radio is running its backup firmware, or a firmware update is in progress;
 - the flash has fewer than 25 free blocks;
@@ -87,7 +88,7 @@ firmware from there.
 
 - `install.sh`: installer.
 - `VERSION`: version, sizes and checksums verified by the installer.
-- `Image`: Modified kernel 1.0.7 (2.6.26.8-rt16 hf).
+- `Image`: Modified kernel 1.0.9 (2.6.26.8-rt16 hf).
 - `Image.original`: Community 9.0.2 kernel (Original), as in the Community Firmware 9.0.2 r17160 image.
 - `source/kernel/`: the three corrections as patches (`series` gives the order) and the kernel configuration.
 - `package.ini`, `state.sh`, `MD5SUMS`: used by the UE Smart Radio Toolkit.
