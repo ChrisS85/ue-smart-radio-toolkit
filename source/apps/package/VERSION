@@ -1,6 +1,6 @@
 Standalone Radio Apps 1.0.14 for 9.0.2 r17164: Base 0.1.37, Radio 0.1.32, SiriusXM 0.1.71, iHeartRadio 0.1.18, Pandora 0.1.22, LiveOne 0.1.29, AirPlay 0.1.46, SoundCloud 0.1.2, Bandcamp 0.1.2
 firmware 9.0.2 r17164
-installer 1700ed837a69139548eeb7b9012260f0
+installer 829bf00b276b47279a283c5db291fd3f
 file /etc/squeezeplay/config 91356949fe90b05205bdbf50ba99e1e9 -
 file /etc/standalonebase/config.json 7b7a67644ebbdb9b3fdb074df4dee169 -
 file /etc/standalonebase/sb-storage-helper 845db99e058543b2854062ca4b242b11 -
@@ -14,6 +14,10 @@ file /mnt/sbdata/applets/AirPlay/airplay_icon.png d314dfdbc61de99cfe478c2c161450
 file /mnt/sbdata/applets/AirPlay/strings.txt 51231d65b0eac9c8cc9d4c7a1a05d600 -
 file /mnt/sbdata/applets/AirPlay/uesr-airplay 4a7189e3ae4a901086a2877e95d06603 -
 file /mnt/sbdata/applets/AlarmSnooze/AlarmSnoozeApplet.lua d51fccc2dc01dbbcc960f60f8adf050d be9be31a9d252277624829aeb25a17c3
+file /mnt/sbdata/applets/Audiobookshelf/AudiobookshelfApplet.lua 693fdb2d122822a8cdec0eda560b78f6 -
+file /mnt/sbdata/applets/Audiobookshelf/AudiobookshelfMeta.lua c216b9109a081fc1dc7560fb35e523c8 -
+file /mnt/sbdata/applets/Audiobookshelf/README.md 4053c4ba548b7ae8e266391457105b8b -
+file /mnt/sbdata/applets/Audiobookshelf/strings.txt 933c9116630a6f6547b2490116fd3fec -
 file /mnt/sbdata/applets/Bandcamp/BandcampApplet.lua fd5c6de0ddfcbf6e72755591cb2d60e5 -
 file /mnt/sbdata/applets/Bandcamp/BandcampMeta.lua 262a458957ffe145e466cd82da64ac36 -
 file /mnt/sbdata/applets/Bandcamp/bandcamp_icon.png fa21074b16a4f5a571dbbfc60e2816e3 -
@@ -149,13 +153,22 @@ file /mnt/sbdata/applets/StandaloneRadio/StandaloneRadioApplet.lua 3019f53a87dc3
 file /mnt/sbdata/applets/StandaloneRadio/StandaloneRadioMeta.lua 72a5c7d4d7c22fe21bf9556f05708ff8 -
 file /mnt/sbdata/applets/StandaloneRadio/Stations.lua 7b55b9b66080bdab7e9f8190edd31790 -
 file /mnt/sbdata/applets/StandaloneRadio/StreamMetadata.lua b7c1c5b3f66d2e889ef35cfb128bbdb2 -
-file /mnt/sbdata/applets/StandaloneRadio/StreamPlayer.lua 80c8889f0c48a8ca1ffa134b417e79ef -
+file /mnt/sbdata/applets/StandaloneRadio/StreamPlayer.lua 18c1a87c539f470e66a18b8cad67050d -
 file /mnt/sbdata/applets/StandaloneRadio/TrackArtwork.lua 9feaf865be4adfdf7366239c23e4fef3 -
 file /mnt/sbdata/applets/StandaloneRadio/UrlTransport.lua 7e1d85489e56553b5752faaae404dce6 -
 file /mnt/sbdata/applets/StandaloneRadio/UserStations.lua e1228fd61db23c6502ce3ac2f4859c0d -
 file /mnt/sbdata/applets/StandaloneRadio/images/radio.png 73474cb73a0b1f06af5fc202e77221fe -
 file /mnt/sbdata/applets/StandaloneRadio/ondemand_icon.png e2b9e90f1da26b456c87f49022a66041 -
 file /mnt/sbdata/applets/StandaloneRadio/strings.txt 8af59f3721bdf529e7556bca2d524a12 -
+file /mnt/sbdata/applets/Subsonic/SubsonicAccounts.lua 634f6064fa3d7f4d47db31d0cbdbe169 -
+file /mnt/sbdata/applets/Subsonic/SubsonicApplet.lua 09af6ccd5c283acf78cb31d806600aac -
+file /mnt/sbdata/applets/Subsonic/SubsonicMeta.lua 7d8bd26f850ace374516d09db2c82559 -
+file /mnt/sbdata/applets/Subsonic/strings.txt 6aaacf967d4a90537892868d1f10ab3a -
+file /mnt/sbdata/applets/UpnpRenderer/Ssdp.lua cebaf17561e01edc8ba62c6a49c5cee0 -
+file /mnt/sbdata/applets/UpnpRenderer/UpnpPlayback.lua 85820ccb86e57a7e154823a5501e4dd2 -
+file /mnt/sbdata/applets/UpnpRenderer/UpnpRendererApplet.lua 3a1fb6fd9b0acaae85a49ffe6cfb279d -
+file /mnt/sbdata/applets/UpnpRenderer/UpnpRendererMeta.lua e14de43753a60a83632c564d79e6b994 -
+file /mnt/sbdata/applets/UpnpRenderer/strings.txt 76c2c1313dc7c978ae23898b66edb3fc -
 file /mnt/sbdata/firmware/9.0.2_r17164/.binds 31606aa55985e573b32b6eadfb0941ea -
 file /mnt/sbdata/firmware/9.0.2_r17164/.firmware 4ec5c7703bba198d4e936b0f8162b536 -
 file /mnt/sbdata/firmware/9.0.2_r17164/bin/busybox f2457d4282a0689d419bd435e15db994 61672165e4e56de4289a1ec8b1f93e83
