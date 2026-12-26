@@ -16,7 +16,9 @@ Playback is its own: the applet builds a station table from the track a
 controller hands over and plays it on Standalone Radio (radio:_playStation,
 the radio's own decoder and Now Playing screen), the way the shipped source
 applets do. UpnpPlayback.lua owns the transport state, the natural-end
-advance to the next URI and pause/resume/restart.
+advance to the next URI and pause/resume/restart. Nothing here calls the
+Subsonic applet; when a Subsonic applet happens to be loaded its optional
+metadata services fill in a missing length or cover art (see UpnpPlayback).
 --]]
 
 local oo          = require("loop.simple")

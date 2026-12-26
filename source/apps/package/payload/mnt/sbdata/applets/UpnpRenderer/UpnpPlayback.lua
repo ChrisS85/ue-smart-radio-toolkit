@@ -3,12 +3,19 @@
 The renderer is a source of its own here, the way Pandora, LiveOne or Bandcamp
 are: it builds a station table from the track the controller handed over and
 gives it to Standalone Radio (radio:_playStation), which owns the decoder, the
-Now Playing record and the hardware keys.
+Now Playing record and the hardware keys. Nothing in here calls the Subsonic
+applet.
 
 A track is a URL the controller sent (already rewritten for the radio's TLS
 proxy when it was https), its metadata from the DIDL, and a session number the
 renderer assigns. start() hands it over, the watcher below follows the player
 (state, position, natural end) and reports what the action handlers need.
+
+The optional metadata gap fill calls appletManager:callService(
+"subsonicLookupStream", url, callback) when some applet registered it; with no
+such service the call returns nil and playback is unchanged. The same for
+"subsonicStreamUrl", a synchronous URL fix-up that returns a replacement URL or
+nil.
 --]]
 
 local setmetatable, tostring, tonumber, pcall, pairs, ipairs, type, os, math =
@@ -249,6 +256,59 @@ function M:setMute(mute)
 end
 
 
+-- ------------------------------------------------------------------ stream helpers
+
+-- A synchronous URL fix-up offered by another applet (the Subsonic applet
+-- knows when /rest/stream needs format= to be decodable). Called only when
+-- a service is registered; no service means the URL is played as it came.
+function M:_fixUrl(track)
+	local ok, value = pcall(function()
+		return appletManager:callService("subsonicStreamUrl", track.url, track.mime)
+	end)
+	if ok and type(value) == "string" and value ~= "" then
+		track.url = value
+		if string.find(string.lower(value), "format=mp3", 1, true) and (not track.mime or track.mime == "" or track.mime == "*") then
+			track.mime = "audio/mpeg"
+		end
+	end
+end
+
+
+-- A controller rarely sends a length or a picture; when another applet can
+-- look them up for this URL it does so in the background and hands them back.
+function M:_enrich(track)
+	if (tonumber(track.duration) or 0) > 0 and track.artworkUrl then return end
+	local ok, taken = pcall(function()
+		return appletManager:callService("subsonicLookupStream", track.url, function(meta)
+			self:_enriched(track, meta)
+		end)
+	end)
+	if not ok or not taken then return end
+end
+
+
+function M:_enriched(track, meta)
+	if type(meta) ~= "table" or self.current ~= track or not self.station then return end
+	if (tonumber(track.duration) or 0) <= 0 and (tonumber(meta.duration) or 0) > 0 then
+		track.duration = tonumber(meta.duration)
+		self.station.duration_ms = math.floor(track.duration * 1000)
+	end
+	if not track.artworkUrl and type(meta.artworkUrl) == "string" and meta.artworkUrl ~= "" then
+		track.artworkUrl = meta.artworkUrl
+		self.station.favicon = track.artworkUrl
+		local r = radio()
+		local player = type(r) == "table" and r.streamPlayer or nil
+		if type(r) == "table" and r.baseNowPlaying and type(player) == "table" and player.desiredStation == self.station then
+			pcall(function()
+				r.baseNowPlaying:updateTrackArtwork(track.artworkUrl, self.station, player.stationGeneration, nil)
+			end)
+		end
+	end
+	self.log:warn("UpnpPlayback: looked up ", tostring(track.title), " duration ",
+		tostring(track.duration), " s, cover art ", tostring(track.artworkUrl and "found" or "none"))
+end
+
+
 -- ------------------------------------------------------------------ transport
 
 -- hand the track to Standalone Radio; true when the player took it
@@ -261,6 +321,7 @@ function M:start(track)
 		self.lastEvent = "stopped"
 		return false
 	end
+	self:_fixUrl(track)
 	self.generation = self.generation + 1
 	local generation = self.generation
 	self.current = track
@@ -282,6 +343,7 @@ function M:start(track)
 	end
 	self.log:warn("UpnpPlayback -> standalone player: ", tostring(self.station.title),
 		" codec=", tostring(self.station.codec), " session=", tostring(self.session))
+	self:_enrich(track)
 	self:_changed()
 	return true
 end
