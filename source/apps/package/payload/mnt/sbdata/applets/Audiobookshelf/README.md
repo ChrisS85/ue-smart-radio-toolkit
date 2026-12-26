@@ -48,10 +48,16 @@ the slot to 0 in the settings to give it back.
 Limits worth knowing
 --------------------
 
-- **This firmware cannot seek.** A resume therefore starts at the beginning of the
-  track that holds the saved position (up to one file of re-listening, typically
-  a few minutes) and the position written back afterwards is accurate. Exact
-  in-track resume needs a `Range` header, which StreamPlayer cannot send today.
+- **Resume works inside a file, through a byte range.** The server's `file`
+  endpoint honours `Range`, so Standalone Radio was given two station fields:
+  `rangeStart` (a byte offset to request) and `positionOffsetMs` (where in the
+  file that byte is, added to the reported position). This applet turns the saved
+  position into bytes with the file size from the item detail, and consumes the
+  offset once so a later revisit of the same track starts at its beginning.
+  Without a player that advertises `SUPPORTS_RANGE` it falls back to starting the
+  containing track at 0 and says so in the log. A byte offset from a time offset
+  is exact for constant-bitrate files and slightly off for variable-bitrate ones;
+  the decoder resynchronises on the next frame either way.
 - **Native formats only**: MP3, FLAC (16-bit/48 kHz), AAC, AIFF, WAV and Ogg play
   directly. Books whose files this decoder cannot take (m4b/ALAC, Opus) are
   played through the server's HLS session, which is transcoded — that path starts

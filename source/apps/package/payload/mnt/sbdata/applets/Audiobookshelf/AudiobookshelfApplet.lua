@@ -440,6 +440,12 @@ function _playTrack(self, index)
 			(entry.title and (" · " .. entry.title) or "")
 	end
 
+	-- A queued track may carry a resume offset; it is consumed here so that
+	-- coming back to this track later starts it at its beginning.
+	local rangeStart = entry.rangeStart
+	local positionOffsetMs = entry.positionOffsetMs
+	entry.rangeStart, entry.positionOffsetMs = nil, nil
+
 	local station = {
 		id = _stationId(book.id, index),
 		stationuuid = _stationId(book.id, index),
@@ -461,6 +467,10 @@ function _playTrack(self, index)
 			album = label,
 		},
 		favicon = book.cover,
+		-- where in the file this station starts (Standalone Radio asks the server
+		-- for these bytes and counts the position from there)
+		rangeStart = rangeStart,
+		positionOffsetMs = positionOffsetMs,
 	}
 
 	self.queueIndex = index
@@ -666,10 +676,36 @@ local function _queueFromTracks(self, item, session)
 			startOffset = tonumber(track.startOffset) or 0,
 			duration = tonumber(track.duration) or 0,
 			mime = mime,
+			ino = ino,
 			url = ino and _fileUrl(settings, item.id, ino) or nil,
 		}
 	end
 	return tracks, native
+end
+
+
+-- Can the player start a file at a byte offset? Standalone Radio advertises it
+-- (StreamPlayer.SUPPORTS_RANGE); an older payload would ignore the range and
+-- play the file from its beginning while this applet claimed a position.
+local function _supportsRange(self)
+	local player = _streamPlayer()
+	return type(player) == "table" and (player.SUPPORTS_RANGE or player.supportsRange) == true
+end
+
+
+-- The server offers no seek, so "12 s into this track" becomes a byte offset:
+-- Audiobookshelf serves /api/items/:id/file/:ino with Range support, and the
+-- item detail carries each file's size.
+local function _fileSizes(self, itemId, callback)
+	self:_request("GET", "/api/items/" .. itemId, nil, function(item, err)
+		if not item then callback(nil, err) return end
+		local sizes = {}
+		for _, file in ipairs((item.media or {}).audioFiles or {}) do
+			local size = tonumber(file.size) or tonumber(file.metadata and file.metadata.size)
+			if file.ino and size then sizes[tostring(file.ino)] = size end
+		end
+		callback(sizes, nil)
+	end, true)
 end
 
 
@@ -726,10 +762,29 @@ local function _openBook(self, item, startAt)
 		}
 		self.queue = queue
 		self.lastProgressSync = nil
-		local skipped = (tonumber(startAt) or 0) - (tonumber(queue[index].startOffset) or 0)
-		if skipped > 5 then
-			log:warn("Audiobookshelf: no seek on this firmware; track ", tostring(index),
-				" starts at 0 instead of ", string.format("%.0f", skipped), " s into the file")
+		local offset = (tonumber(startAt) or 0) - (tonumber(queue[index].startOffset) or 0)
+		if offset > 5 and _supportsRange(self) then
+			-- Resume inside the file: the player asks the server for the bytes
+			-- from this offset and reports the position from here on.
+			_fileSizes(self, item.id, function(sizes)
+				local entry = queue[index]
+				local size = sizes and entry.ino and sizes[tostring(entry.ino)]
+				if size and entry.duration > 0 then
+					entry.rangeStart = math.floor(size * offset / entry.duration)
+					entry.positionOffsetMs = math.floor(offset * 1000)
+					log:warn("Audiobookshelf: resume ", string.format("%.0f", offset), " s into track ",
+						tostring(index), " = byte ", tostring(entry.rangeStart), " of ", tostring(size))
+				else
+					log:warn("Audiobookshelf: no file size for track ", tostring(index),
+						"; starting it at 0 instead of ", string.format("%.0f", offset), " s in")
+				end
+				_playTrack(self, index)
+			end)
+			return
+		end
+		if offset > 5 then
+			log:warn("Audiobookshelf: this player cannot seek; track ", tostring(index),
+				" starts at 0 instead of ", string.format("%.0f", offset), " s into the file")
 		end
 		_playTrack(self, index)
 	end)

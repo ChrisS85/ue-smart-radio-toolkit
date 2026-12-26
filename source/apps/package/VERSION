@@ -14,7 +14,7 @@ file /mnt/sbdata/applets/AirPlay/airplay_icon.png d314dfdbc61de99cfe478c2c161450
 file /mnt/sbdata/applets/AirPlay/strings.txt 51231d65b0eac9c8cc9d4c7a1a05d600 -
 file /mnt/sbdata/applets/AirPlay/uesr-airplay 4a7189e3ae4a901086a2877e95d06603 -
 file /mnt/sbdata/applets/AlarmSnooze/AlarmSnoozeApplet.lua d51fccc2dc01dbbcc960f60f8adf050d be9be31a9d252277624829aeb25a17c3
-file /mnt/sbdata/applets/Audiobookshelf/AudiobookshelfApplet.lua b4c49c9745a2d9745faa83855e52cb9d -
+file /mnt/sbdata/applets/Audiobookshelf/AudiobookshelfApplet.lua f15f9b98e56f16d4538f51ffdc20dcf8 -
 file /mnt/sbdata/applets/Audiobookshelf/AudiobookshelfMeta.lua c216b9109a081fc1dc7560fb35e523c8 -
 file /mnt/sbdata/applets/Audiobookshelf/strings.txt 8a541fe393f3b67e1dbaf50b93b5dde8 -
 file /mnt/sbdata/applets/Bandcamp/BandcampApplet.lua fd5c6de0ddfcbf6e72755591cb2d60e5 -
@@ -152,7 +152,7 @@ file /mnt/sbdata/applets/StandaloneRadio/StandaloneRadioApplet.lua 3019f53a87dc3
 file /mnt/sbdata/applets/StandaloneRadio/StandaloneRadioMeta.lua 72a5c7d4d7c22fe21bf9556f05708ff8 -
 file /mnt/sbdata/applets/StandaloneRadio/Stations.lua 7b55b9b66080bdab7e9f8190edd31790 -
 file /mnt/sbdata/applets/StandaloneRadio/StreamMetadata.lua b7c1c5b3f66d2e889ef35cfb128bbdb2 -
-file /mnt/sbdata/applets/StandaloneRadio/StreamPlayer.lua 80c8889f0c48a8ca1ffa134b417e79ef -
+file /mnt/sbdata/applets/StandaloneRadio/StreamPlayer.lua 18c1a87c539f470e66a18b8cad67050d -
 file /mnt/sbdata/applets/StandaloneRadio/TrackArtwork.lua 9feaf865be4adfdf7366239c23e4fef3 -
 file /mnt/sbdata/applets/StandaloneRadio/UrlTransport.lua 7e1d85489e56553b5752faaae404dce6 -
 file /mnt/sbdata/applets/StandaloneRadio/UserStations.lua e1228fd61db23c6502ce3ac2f4859c0d -
