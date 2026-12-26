@@ -1,0 +1,219 @@
+ABS
+	DE	Audiobooks
+	EN	Audiobooks
+	FR	Livres audio
+
+ABS_SERVER_SETTINGS
+	DE	Audiobookshelf-Server
+	EN	Audiobookshelf server
+	FR	Serveur Audiobookshelf
+
+ABS_SETTINGS
+	DE	Einstellungen
+	EN	Settings
+	FR	Paramètres
+
+ABS_SERVER
+	DE	Server
+	EN	Server
+	FR	Serveur
+
+ABS_PORT
+	DE	Port
+	EN	Port
+	FR	Port
+
+ABS_API_KEY
+	DE	API-Schlüssel
+	EN	API key
+	FR	Clé API
+
+ABS_LIBRARY
+	DE	Bibliothek (ID, leer = erste)
+	EN	Library (id, empty = first)
+	FR	Bibliothèque (id, vide = première)
+
+ABS_RESUME_PRESET
+	DE	Zuletzt gehört auf Taste (0 = aus)
+	EN	Recently played on preset key (0 = off)
+	FR	Écoutés récemment sur touche (0 = inactif)
+
+ABS_PROGRESS
+	DE	Hörposition melden
+	EN	Report listening position
+	FR	Signaler la position
+
+ABS_ON
+	DE	Ein
+	EN	On
+	FR	Activé
+
+ABS_OFF
+	DE	Aus
+	EN	Off
+	FR	Désactivé
+
+ABS_NOT_CONFIGURED
+	DE	Server und API-Schlüssel in den Einstellungen eintragen.
+	EN	Enter the server and API key in the settings.
+	FR	Saisissez le serveur et la clé API dans les paramètres.
+
+ABS_LOADING
+	DE	Lade …
+	EN	Loading …
+	FR	Chargement …
+
+ABS_TIMEOUT
+	DE	Zeitüberschreitung
+	EN	Request timed out
+	FR	Délai dépassé
+
+ABS_INVALID_RESPONSE
+	DE	Ungültige Antwort
+	EN	Invalid response
+	FR	Réponse invalide
+
+ABS_ERROR
+	DE	Fehler
+	EN	Error
+	FR	Erreur
+
+ABS_EMPTY
+	DE	Keine Einträge
+	EN	Nothing here
+	FR	Rien ici
+
+ABS_RESUME
+	DE	Weiterhören
+	EN	Continue listening
+	FR	Continuer l'écoute
+
+ABS_LIBRARIES
+	DE	Bibliotheken
+	EN	Libraries
+	FR	Bibliothèques
+
+ABS_BOOKS
+	DE	Bücher A-Z
+	EN	Books A-Z
+	FR	Livres A-Z
+
+ABS_RECENT
+	DE	Zuletzt hinzugefügt
+	EN	Recently added
+	FR	Ajouts récents
+
+ABS_SERIES
+	DE	Reihen
+	EN	Series
+	FR	Séries
+
+ABS_AUTHORS
+	DE	Autoren
+	EN	Authors
+	FR	Auteurs
+
+ABS_SEARCH
+	DE	Suchen
+	EN	Search
+	FR	Rechercher
+
+ABS_SEARCH_PROMPT
+	DE	Suchbegriff
+	EN	Search term
+	FR	Terme de recherche
+
+ABS_NOW_PLAYING
+	DE	Wiedergabe
+	EN	Now playing
+	FR	Lecture en cours
+
+ABS_PLAY
+	DE	Abspielen
+	EN	Play
+	FR	Lire
+
+ABS_CONTINUE
+	DE	Fortsetzen bei %s
+	EN	Resume at %s
+	FR	Reprendre à %s
+
+ABS_NOTHING_IN_PROGRESS
+	DE	Kein Buch angefangen
+	EN	No book in progress
+	FR	Aucun livre en cours
+
+ABS_TRACK
+	DE	Track %s von %s
+	EN	Track %s of %s
+	FR	Piste %s sur %s
+
+ABS_NO_RESUME
+	DE	Kein Fortsetzungspunkt gefunden
+	EN	Nothing to resume
+	FR	Rien à reprendre
+
+ABS_FAILED
+	DE	Wiedergabe fehlgeschlagen: %s
+	EN	Playback failed: %s
+	FR	Échec de la lecture : %s
+
+ABS_UNSUPPORTED
+	DE	Format auf diesem Radio nicht abspielbar
+	EN	Format not playable on this radio
+	FR	Format illisible sur cette radio
+
+ABS_PLAYER_MISSING
+	DE	Der Radio-Player läuft nicht
+	EN	The standalone player is not running
+	FR	Le lecteur radio n'est pas actif
+
+ABS_MORE
+	DE	Mehr …
+	EN	More …
+	FR	Plus …
+
+ABS_SETTING_SAVED
+	DE	Gespeichert
+	EN	Saved
+	FR	Enregistré
+
+ABS_BROWSE
+	DE	Durchsuchen
+	EN	Browse
+	FR	Parcourir
+
+ABS_DETAILS
+	DE	Details
+	EN	Details
+	FR	Détails
+
+ABS_TEST
+	DE	Verbindung testen
+	EN	Test connection
+	FR	Tester la connexion
+
+ABS_FROM_START
+	DE	Von vorne abspielen
+	EN	Play from start
+	FR	Lire depuis le début
+
+ABS_KEY_SAVED
+	DE	Taste %s: %s
+	EN	Key %s: %s
+	FR	Touche %s : %s
+
+ABS_KEY_BOUND
+	DE	Taste %s: %s (drücken zum Löschen)
+	EN	Key %s: %s (press to clear)
+	FR	Touche %s : %s (appuyer pour effacer)
+
+ABS_KEY_EMPTY
+	DE	nichts
+	EN	nothing
+	FR	rien
+
+ABS_KEY_HINT
+	DE	Taste gedrückt halten = diesen Bildschirm belegen
+	EN	Hold a preset key to bind this screen
+	FR	Maintenir une touche pour lier cet écran
