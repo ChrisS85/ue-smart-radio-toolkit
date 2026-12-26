@@ -4,12 +4,12 @@
 |---|---|
 | Version | 1.0.7 |
 | Supported devices | UE Smart Radio, Squeezebox Radio |
-| Required firmware | Community Firmware 9.0.2 r17160 |
+| Required firmware | Community Firmware 9.0.2 r17164 |
 | Modified kernel | Tested with the Custom Wi-Fi Package; not tested with the firmware's own Wi-Fi driver |
 
 ## Summary
 
-The Kernel Package contains two Linux 2.6.26.8-rt16 kernels for Community Firmware 9.0.2 r17160: Modified kernel 1.0.7
+The Kernel Package contains two Linux 2.6.26.8-rt16 kernels for Community Firmware 9.0.2 r17164: Modified kernel 1.0.7
 (2.6.26.8-rt16 hf) and Community 9.0.2 kernel (Original). The Original kernel is the unmodified kernel supplied with
 Community Firmware 9.0.2. The Modified kernel is that kernel with three corrections to SDIO interrupt handling, the
 interface used by the Wi-Fi chip. The corrections resolve a hang when the Wi-Fi driver is unloaded and a loss of Wi-Fi
@@ -49,7 +49,7 @@ card interrupts that lasted until the radio was restarted. One kernel is install
 ## Known Issues
 
 - A firmware update installs the kernel supplied with that firmware. Reinstall the Modified kernel after the update.
-- The installer stops without making changes on any firmware other than Community Firmware 9.0.2 r17160.
+- The installer stops without making changes on any firmware other than Community Firmware 9.0.2 r17164.
 - Replacing the kernel carries risk. A radio whose kernel fails to start must be recovered from its backup firmware.
   See "Recovery" in `README.md`.
 

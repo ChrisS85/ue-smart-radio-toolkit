@@ -7,7 +7,7 @@ source/toolkit/Cargo.lock) and changes/SOURCES.tsv (the changed upstream source 
 and not shipped as files). The three package zips are files of the GitHub Release v1.1.1; download them into release/
 first. The upstream originals are named in deps_changes.json; each is taken from a --local folder (an archive or file
 found by name and checked by SHA-256), from a --git clone, or downloaded from its address. The firmware image is
-taken as build_patches.py takes it (release/baby_9.0.2_r17160.bin when present, else out of the published zip).
+taken as build_patches.py takes it (release/baby_9.0.2_r17164.bin when present, else out of the published zip).
 --offline never downloads or fetches: an original that is not at hand fails its check. After
 `fetch_all.py --cache <folder>`, `--cache <folder>` alone gives every original.
 

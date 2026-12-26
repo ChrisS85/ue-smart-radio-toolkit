@@ -21,7 +21,7 @@ pub struct Image {
     pub file_name: String,
     /// The hardware name the image is for ("baby" is the UE Smart Radio and Squeezebox Radio).
     pub machine: String,
-    /// The first line of jive.version, for example "9.0.2 r17160".
+    /// The first line of jive.version, for example "9.0.2 r17164".
     pub version: String,
     /// The hardware revisions board.version lists for that machine.
     pub revisions: Vec<u32>,
@@ -178,7 +178,7 @@ pub struct Found {
     pub path: std::path::PathBuf,
     /// "Community Firmware 9.0.2", as `Image::name` gives it.
     pub name: String,
-    /// The first line of jive.version, for example "9.0.2 r17160".
+    /// The first line of jive.version, for example "9.0.2 r17164".
     pub version: String,
     pub machine: String,
     pub revisions: Vec<u32>,

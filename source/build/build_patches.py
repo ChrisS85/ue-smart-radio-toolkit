@@ -1,9 +1,9 @@
 # build_patches.py: rebuilds the two patched firmware programs the apps package ships, busybox and jive_alsa, by taking the stock files out of the published firmware image and patching them in place
 """
     python build_patches.py --work <folder> [--zig <zig executable>] [--local <folder>]...
-                            [--firmware <baby_9.0.2_r17160.bin or baby_9.0.2_r17160.zip>]
+                            [--firmware <baby_9.0.2_r17164.bin or baby_9.0.2_r17164.zip>]
 
-Both programs are the Community Firmware 9.0.2 r17160 builds, patched as binaries (they are not rebuilt from source):
+Both programs are the Community Firmware 9.0.2 r17164 builds, patched as binaries (they are not rebuilt from source):
 
   busybox    udhcp_get_option is replaced, inside its own space, by the code assembled from
              source/apps/firmware-patches/busybox_udhcp_get_option.S (the option length checks of CVE-2018-20679 and
@@ -12,8 +12,8 @@ Both programs are the Community Firmware 9.0.2 r17160 builds, patched as binarie
              instructions that log, check that the parent process is alive, wait 2 seconds and open again. The added
              code is appended to the file and loaded through the program header that was the PT_NOTE entry.
 
-The firmware image baby_9.0.2_r17160.bin is the one --firmware names (the .bin, or the published zip that holds it),
-else release/baby_9.0.2_r17160.bin when present, else it is taken out of the published zip, which is found by name
+The firmware image baby_9.0.2_r17164.bin is the one --firmware names (the .bin, or the published zip that holds it),
+else release/baby_9.0.2_r17164.bin when present, else it is taken out of the published zip, which is found by name
 in a --local folder or downloaded from its address in deps_patches.json. The .bin is checked by SHA-256 either way.
 The image is a zip holding root.cramfs; the stock files are read out of that cramfs by the reader below (standard library only) and checked by
 SHA-256 before anything is patched. The outputs go to <work>/out/apps/firmware/ and are compared with expected.sha256.
@@ -26,11 +26,11 @@ import zlib
 
 import common
 
-FIRMWARE_NAME = "baby_9.0.2_r17160.bin"
-FIRMWARE_SHA256 = "c091f0e4e9f76d060f5ec488903cec69a19439c55cae5e77c3274800a50b98b4"
+FIRMWARE_NAME = "baby_9.0.2_r17164.bin"
+FIRMWARE_SHA256 = "59e40e1f8ee5a41dcb8f1574e61663950d4d4b7e6427c32e0cc9983651ec3353"
 STOCK = {
-    "bin/busybox": "3d1cef7c888c04551c6191c53eeb0db24fcbca03f4acb56c732729e1c2daeada",
-    "usr/bin/jive_alsa": "f454c7fd489dcf4503c4caad247649c4a6e0c47b7f786b5697b181ef45b1c0b5",
+    "bin/busybox": "cf999ba43b5a6dabcd5567891f386b3c09e7f41908ac75a7b99ed7c0a5f5621b",
+    "usr/bin/jive_alsa": "1940e7f8da71e8e029a22aab847b14df6d97b686f414d09590018ae1ff1a7a03",
 }
 ASM_SOURCE = "apps/firmware-patches/busybox_udhcp_get_option.S"
 

@@ -9,7 +9,7 @@
 
 R=${APPS_TEST_ROOT:-}
 VERSION="1.0.14"
-MADE_FOR="9.0.2 r17160"
+MADE_FOR="9.0.2 r17164"
 KERNEL=2.6.26.8-rt16
 HOME_DIR=$R/etc/standaloneradioapps
 APPLETS=$R/usr/share/jive/applets

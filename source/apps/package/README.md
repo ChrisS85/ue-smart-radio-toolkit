@@ -4,7 +4,7 @@
 |---|---|
 | Version | 1.0.14 |
 | Supported devices | UE Smart Radio, Squeezebox Radio |
-| Required firmware | Community Firmware 9.0.2 r17160 |
+| Required firmware | Community Firmware 9.0.2 r17164 |
 
 ## Overview
 

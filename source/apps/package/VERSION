@@ -1,10 +1,10 @@
-Standalone Radio Apps 1.0.14 for 9.0.2 r17160: Base 0.1.37, Radio 0.1.32, SiriusXM 0.1.71, iHeartRadio 0.1.18, Pandora 0.1.22, LiveOne 0.1.29, AirPlay 0.1.46, SoundCloud 0.1.2, Bandcamp 0.1.2
-firmware 9.0.2 r17160
-installer 4bf4b68e012152fff0b5a5989764cfb1
+Standalone Radio Apps 1.0.14 for 9.0.2 r17164: Base 0.1.37, Radio 0.1.32, SiriusXM 0.1.71, iHeartRadio 0.1.18, Pandora 0.1.22, LiveOne 0.1.29, AirPlay 0.1.46, SoundCloud 0.1.2, Bandcamp 0.1.2
+firmware 9.0.2 r17164
+installer 1700ed837a69139548eeb7b9012260f0
 file /etc/squeezeplay/config 91356949fe90b05205bdbf50ba99e1e9 -
 file /etc/standalonebase/config.json 7b7a67644ebbdb9b3fdb074df4dee169 -
 file /etc/standalonebase/sb-storage-helper 845db99e058543b2854062ca4b242b11 -
-file /etc/standalonebase/storage-boot.sh 90a72bb472e4a505f0a1025f85b95c01 -
+file /etc/standalonebase/storage-boot.sh 590292bb840839c5861cae086e675f69 -
 file /etc/standalonebase/storage-rebase.sh fc07feb33d50d217428af9d1e0d63de7 -
 file /etc/watchdog.conf 10dc656630bac57397f9ecfa299f3aed 3b2383af8f0dea89ce18fef962be948f
 file /mnt/sbdata/applets/AirPlay/AirPlayApplet.lua fa087bea8c7af5508b8983f0a2ea7f5a -
@@ -123,7 +123,7 @@ file /mnt/sbdata/applets/StandaloneBase/sbdata-empty.ubifs 38bb8bbe38bcf0fdce619
 file /mnt/sbdata/applets/StandaloneBase/sbproxy a9b31f2b7ae77a9b8471f7657fa689c5 -
 file /mnt/sbdata/applets/StandaloneBase/sbubifs-authorized.ko fced467e155bcc5464213b00e0cc9958 -
 file /mnt/sbdata/applets/StandaloneBase/sbwebserver 444ca574eb3a6a11f62d8d7d4d2394c2 -
-file /mnt/sbdata/applets/StandaloneBase/storage-boot.sh 90a72bb472e4a505f0a1025f85b95c01 -
+file /mnt/sbdata/applets/StandaloneBase/storage-boot.sh 590292bb840839c5861cae086e675f69 -
 file /mnt/sbdata/applets/StandaloneBase/storage-setup.sh 9f34491d5de33ef0274aa088d14f90e1 -
 file /mnt/sbdata/applets/StandaloneBase/strings.txt 8a5c9720e2efa8f8484f67e923095dd8 -
 file /mnt/sbdata/applets/StandaloneBase/style.css 157aee3b94a407155f91f692b9039cee -
@@ -156,21 +156,21 @@ file /mnt/sbdata/applets/StandaloneRadio/UserStations.lua e1228fd61db23c6502ce3a
 file /mnt/sbdata/applets/StandaloneRadio/images/radio.png 73474cb73a0b1f06af5fc202e77221fe -
 file /mnt/sbdata/applets/StandaloneRadio/ondemand_icon.png e2b9e90f1da26b456c87f49022a66041 -
 file /mnt/sbdata/applets/StandaloneRadio/strings.txt 8af59f3721bdf529e7556bca2d524a12 -
-file /mnt/sbdata/firmware/9.0.2_r17160/.binds 31606aa55985e573b32b6eadfb0941ea -
-file /mnt/sbdata/firmware/9.0.2_r17160/.firmware e2c09ceb86d3da039a2f7badacf65a6b -
-file /mnt/sbdata/firmware/9.0.2_r17160/bin/busybox ddf4a75c86431396eaeb9d894ae41d73 7d66aef8b2a30b2ec96fa66c2acdf9fb
-file /mnt/sbdata/firmware/9.0.2_r17160/usr/bin/jive_alsa 9675e2c6f3ee8057e5287c407efd1a02 a8fcbd1e60f368fc0f09b2d21845d5bd
-file /mnt/sbdata/firmware/9.0.2_r17160/usr/lib/libz.so.1.2.3 0aa62709caf9872c838b9dff3205c0f7 6941daadf94adcba19bf8750e72066e9
-file /mnt/sbdata/firmware/9.0.2_r17160/usr/share/jive/jive/audio/Playback.lua be546d925c887d1a891b2783b0f9bc96 c9295462ebc7253416bf4a067d1ea205
-file /mnt/sbdata/firmware/9.0.2_r17160/usr/share/jive/jive/net/Comet.lua d9821d38b32ec699d8e607c1e8d5553e b78ed757a8772af35d6214131921fb64
-file /mnt/sbdata/firmware/9.0.2_r17160/usr/share/jive/jive/net/RequestHttp.lua 7e52ff942421f8d6389a9ebb02e71af0 4680c05f94d30612c22bdef981ab60ea
-file /mnt/sbdata/firmware/9.0.2_r17160/usr/share/jive/jive/net/SlimProto.lua 4523d41185de92d9229ac33165083025 019bcfcee249abdcd037ceac30ae0371
-file /mnt/sbdata/firmware/9.0.2_r17160/usr/share/jive/jive/slim/ArtworkCache.lua e55031c2bddf441b5a280917714a2b3f 8febbaeeeb9623c692fffe581399221e
-file /mnt/sbdata/firmware/9.0.2_r17160/usr/share/jive/jive/slim/SlimServer.lua 995b49677b9605cf1c57394659ab1dec dcedd40a6b9b2b9107146921020d823b
-file /mnt/sbdata/firmware/9.0.2_r17160/usr/share/jive/jive/ui/Framework.lua 2e8c88daa1ccf98593ddeaafbb76b5da efb49263ccca8ce2832fde5b389408a8
-file /mnt/sbdata/firmware/9.0.2_r17160/usr/share/jive/jive/ui/HomeMenu.lua 412855a3ae52d1399a2ab0638b048bbb 3bcbf999b5697aa622e83fd87ab4ef97
-file /mnt/sbdata/firmware/9.0.2_r17160/usr/share/jive/jive/ui/Label.lua 600d62bc157f957153c57c23265b81df 5f026964cebce21539bdfb232d4ffb0a
-file /mnt/sbdata/firmware/9.0.2_r17160/usr/share/jive/jive/ui/Textarea.lua 20b35bc6c039cb7beb3a198c0e157077 fd6838ef6fee36bf73e44bd841e8d085
+file /mnt/sbdata/firmware/9.0.2_r17164/.binds 31606aa55985e573b32b6eadfb0941ea -
+file /mnt/sbdata/firmware/9.0.2_r17164/.firmware 4ec5c7703bba198d4e936b0f8162b536 -
+file /mnt/sbdata/firmware/9.0.2_r17164/bin/busybox f2457d4282a0689d419bd435e15db994 61672165e4e56de4289a1ec8b1f93e83
+file /mnt/sbdata/firmware/9.0.2_r17164/usr/bin/jive_alsa 67ef401af95ea1ca752ec8c289d9661b b51e550bd1cdf0b4b68f81c110222eb6
+file /mnt/sbdata/firmware/9.0.2_r17164/usr/lib/libz.so.1.2.3 0aa62709caf9872c838b9dff3205c0f7 6941daadf94adcba19bf8750e72066e9
+file /mnt/sbdata/firmware/9.0.2_r17164/usr/share/jive/jive/audio/Playback.lua be546d925c887d1a891b2783b0f9bc96 c9295462ebc7253416bf4a067d1ea205
+file /mnt/sbdata/firmware/9.0.2_r17164/usr/share/jive/jive/net/Comet.lua d9821d38b32ec699d8e607c1e8d5553e b78ed757a8772af35d6214131921fb64
+file /mnt/sbdata/firmware/9.0.2_r17164/usr/share/jive/jive/net/RequestHttp.lua 7e52ff942421f8d6389a9ebb02e71af0 4680c05f94d30612c22bdef981ab60ea
+file /mnt/sbdata/firmware/9.0.2_r17164/usr/share/jive/jive/net/SlimProto.lua 4523d41185de92d9229ac33165083025 019bcfcee249abdcd037ceac30ae0371
+file /mnt/sbdata/firmware/9.0.2_r17164/usr/share/jive/jive/slim/ArtworkCache.lua e55031c2bddf441b5a280917714a2b3f 8febbaeeeb9623c692fffe581399221e
+file /mnt/sbdata/firmware/9.0.2_r17164/usr/share/jive/jive/slim/SlimServer.lua 995b49677b9605cf1c57394659ab1dec dcedd40a6b9b2b9107146921020d823b
+file /mnt/sbdata/firmware/9.0.2_r17164/usr/share/jive/jive/ui/Framework.lua 2e8c88daa1ccf98593ddeaafbb76b5da efb49263ccca8ce2832fde5b389408a8
+file /mnt/sbdata/firmware/9.0.2_r17164/usr/share/jive/jive/ui/HomeMenu.lua 412855a3ae52d1399a2ab0638b048bbb 3bcbf999b5697aa622e83fd87ab4ef97
+file /mnt/sbdata/firmware/9.0.2_r17164/usr/share/jive/jive/ui/Label.lua 600d62bc157f957153c57c23265b81df 5f026964cebce21539bdfb232d4ffb0a
+file /mnt/sbdata/firmware/9.0.2_r17164/usr/share/jive/jive/ui/Textarea.lua 20b35bc6c039cb7beb3a198c0e157077 fd6838ef6fee36bf73e44bd841e8d085
 file /mnt/sbdata/sdl_image/libSDL_image-1.2.so.0 5aaed3f73c84918eb5281e2c84272f08 -
 file /mnt/sbdata/sdl_image/libjpeg.so.8 a83a46c9bc2035f2fb723eeeded98c74 -
 file /mnt/sbdata/sdl_image/libpng12.so.0 373ec22d05f7ea4ee484d7a682b0548b -
@@ -192,9 +192,9 @@ exec /mnt/sbdata/applets/StandaloneBase/sbwebserver
 exec /mnt/sbdata/applets/StandaloneBase/storage-boot.sh
 exec /mnt/sbdata/applets/StandaloneBase/storage-setup.sh
 exec /mnt/sbdata/applets/StandaloneBase/svgpngrenderer
-exec /mnt/sbdata/firmware/9.0.2_r17160/bin/busybox
-exec /mnt/sbdata/firmware/9.0.2_r17160/usr/bin/jive_alsa
-exec /mnt/sbdata/firmware/9.0.2_r17160/usr/lib/libz.so.1.2.3
+exec /mnt/sbdata/firmware/9.0.2_r17164/bin/busybox
+exec /mnt/sbdata/firmware/9.0.2_r17164/usr/bin/jive_alsa
+exec /mnt/sbdata/firmware/9.0.2_r17164/usr/lib/libz.so.1.2.3
 exec /mnt/sbdata/sdl_image/libSDL_image-1.2.so.0
 exec /mnt/sbdata/sdl_image/libjpeg.so.8
 exec /mnt/sbdata/sdl_image/libpng12.so.0

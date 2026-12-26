@@ -38,8 +38,8 @@ command.
 Three programs in Standalone Radio Apps are Standalone Base's own, shipped unchanged: `sb-storage-helper`,
 `sb-storage-updater` and `sbubifs-authorized.ko`. They are byte for byte the files in the author's
 `StandaloneBase-0.7.0-baby.zip`, published at http://49.12.198.91/sbstandalonebase/StandaloneBase-0.7.0-baby.zip. The
-firmware image `baby_9.0.2_r17160.bin` is Community Firmware 9.0.2 as its project published it, inside
-https://sourceforge.net/projects/lmsclients/files/squeezeos/baby_9.0.2_r17160.zip/download.
+firmware image `baby_9.0.2_r17164.bin` is Community Firmware 9.0.2 as its project published it, inside
+https://sourceforge.net/projects/lmsclients/files/squeezeos/baby_9.0.2_r17164.zip/download.
 
 Some programs carry the relative paths of the library files they were compiled from, so the scripts place those
 libraries in fixed folders inside the work folder; a different layout gives a working program with different bytes.

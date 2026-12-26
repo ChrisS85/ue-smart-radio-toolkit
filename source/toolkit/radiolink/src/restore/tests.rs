@@ -4,7 +4,7 @@ use crate::backup::{md5_of, STORE_DIR};
 use std::path::PathBuf;
 
 const HW: &str = "00:04:20:2C:B4:B9";
-const FW: &str = "9.0.2 r17160";
+const FW: &str = "9.0.2 r17164";
 
 struct Fake {
     vols: BTreeMap<u32, (String, Vec<u8>)>,

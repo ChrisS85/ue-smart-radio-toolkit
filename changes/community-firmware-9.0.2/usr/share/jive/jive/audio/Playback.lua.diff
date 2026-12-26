@@ -1,6 +1,6 @@
-# Playback.lua.diff: the changes from community-firmware-9.0.2 9.0.2 r17160, /usr/share/jive/jive/audio/Playback.lua, to the published standaloneradioapps-1.0.14/payload/mnt/sbdata/firmware/9.0.2_r17160/usr/share/jive/jive/audio/Playback.lua
+# Playback.lua.diff: the changes from community-firmware-9.0.2 9.0.2 r17164, /usr/share/jive/jive/audio/Playback.lua, to the published standaloneradioapps-1.0.14/payload/mnt/sbdata/firmware/9.0.2_r17164/usr/share/jive/jive/audio/Playback.lua
 --- a/usr/share/jive/jive/audio/Playback.lua
-+++ b/standaloneradioapps-1.0.14/payload/mnt/sbdata/firmware/9.0.2_r17160/usr/share/jive/jive/audio/Playback.lua
++++ b/standaloneradioapps-1.0.14/payload/mnt/sbdata/firmware/9.0.2_r17164/usr/share/jive/jive/audio/Playback.lua
 @@ -1310,6 +1310,61 @@
  end
  

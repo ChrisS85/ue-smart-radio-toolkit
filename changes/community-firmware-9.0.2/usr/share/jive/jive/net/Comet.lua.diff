@@ -1,6 +1,6 @@
-# Comet.lua.diff: the changes from community-firmware-9.0.2 9.0.2 r17160, /usr/share/jive/jive/net/Comet.lua, to the published standaloneradioapps-1.0.14/payload/mnt/sbdata/firmware/9.0.2_r17160/usr/share/jive/jive/net/Comet.lua
+# Comet.lua.diff: the changes from community-firmware-9.0.2 9.0.2 r17164, /usr/share/jive/jive/net/Comet.lua, to the published standaloneradioapps-1.0.14/payload/mnt/sbdata/firmware/9.0.2_r17164/usr/share/jive/jive/net/Comet.lua
 --- a/usr/share/jive/jive/net/Comet.lua
-+++ b/standaloneradioapps-1.0.14/payload/mnt/sbdata/firmware/9.0.2_r17160/usr/share/jive/jive/net/Comet.lua
++++ b/standaloneradioapps-1.0.14/payload/mnt/sbdata/firmware/9.0.2_r17164/usr/share/jive/jive/net/Comet.lua
 @@ -58,6 +58,7 @@
  
  -- stuff we use

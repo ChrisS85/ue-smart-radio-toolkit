@@ -14,6 +14,6 @@ The downloads of each release are on its Release page:
 This folder holds the release notes of each component and `SHA256SUMS`. To check a download or compare a rebuilt
 program with it (`source/build/`), place the downloaded files in this folder.
 
-The Community Firmware image the packages are installed on, `baby_9.0.2_r17160.bin`, is published by the Community
-Firmware project: <https://sourceforge.net/projects/lmsclients/files/squeezeos/baby_9.0.2_r17160.zip/download>
-(the zip holds the image; SHA-256 of the image `c091f0e4e9f76d060f5ec488903cec69a19439c55cae5e77c3274800a50b98b4`).
+The Community Firmware image the packages are installed on, `baby_9.0.2_r17164.bin`, is published by the Community
+Firmware project: <https://sourceforge.net/projects/lmsclients/files/squeezeos/baby_9.0.2_r17164.zip/download>
+(the zip holds the image; SHA-256 of the image `59e40e1f8ee5a41dcb8f1574e61663950d4d4b7e6427c32e0cc9983651ec3353`).

@@ -2,9 +2,9 @@
 use crate::Identity;
 
 /// The firmware the two kernels are made for.
-const FIRMWARE: &str = "9.0.2 r17160";
+const FIRMWARE: &str = "9.0.2 r17164";
 /// The build line (`uname -v`) of Community Firmware 9.0.2's own kernel.
-const ORIGINAL_BUILD: &str = "#1 PREEMPT RT Tue Nov 3 12:29:36 EST 2026";
+const ORIGINAL_BUILD: &str = "#1 PREEMPT RT Fri Dec 11 18:05:51 EST 2026";
 /// The build lines of the Modified kernel's builds before "hf" was in the line. In every later build
 /// the line carries the word "hf", which is how those builds are known.
 const MODIFIED_BUILDS: [&str; 2] = ["#2 PREEMPT RT Mon Nov 30 16:39:29 EST 2026", "#2 PREEMPT RT Wed Dec 02 22:40:03 EST 2026"];

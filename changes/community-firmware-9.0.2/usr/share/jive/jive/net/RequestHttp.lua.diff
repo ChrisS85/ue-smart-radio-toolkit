@@ -1,6 +1,6 @@
-# RequestHttp.lua.diff: the changes from community-firmware-9.0.2 9.0.2 r17160, /usr/share/jive/jive/net/RequestHttp.lua, to the published standaloneradioapps-1.0.14/payload/mnt/sbdata/firmware/9.0.2_r17160/usr/share/jive/jive/net/RequestHttp.lua
+# RequestHttp.lua.diff: the changes from community-firmware-9.0.2 9.0.2 r17164, /usr/share/jive/jive/net/RequestHttp.lua, to the published standaloneradioapps-1.0.14/payload/mnt/sbdata/firmware/9.0.2_r17164/usr/share/jive/jive/net/RequestHttp.lua
 --- a/usr/share/jive/jive/net/RequestHttp.lua
-+++ b/standaloneradioapps-1.0.14/payload/mnt/sbdata/firmware/9.0.2_r17160/usr/share/jive/jive/net/RequestHttp.lua
++++ b/standaloneradioapps-1.0.14/payload/mnt/sbdata/firmware/9.0.2_r17164/usr/share/jive/jive/net/RequestHttp.lua
 @@ -355,10 +355,14 @@
  				if data and data ~= "" then
  					sink(data, nil, self)

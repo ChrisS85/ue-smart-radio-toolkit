@@ -5,7 +5,7 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 #[test]
 fn short_version_reads_only_the_package_line() {
-    assert_eq!(short_version("Standalone Radio Apps 0.1.2 for 9.0.2 r17160: Base 0.1.37"), "0.1.2");
+    assert_eq!(short_version("Standalone Radio Apps 0.1.2 for 9.0.2 r17164: Base 0.1.37"), "0.1.2");
     assert_eq!(short_version("package 2.2.1.380_hf (the custom firmware/driver package)"), "");
     assert_eq!(short_version(""), "");
 }
@@ -43,7 +43,7 @@ fn the_pull_folder_is_read_from_both_messages() {
 fn the_flash_line_and_the_no_spares_rule() {
     let id = |bad: Option<u32>, spare: Option<u32>| Identity {
         model: "Logitech MX25 Baby Board".to_string(),
-        firmware: "9.0.2 r17160".to_string(),
+        firmware: "9.0.2 r17164".to_string(),
         kernel: "2.6.26.8-rt16".to_string(),
         flash_bad: bad,
         flash_spare: spare,
@@ -60,7 +60,7 @@ fn the_flash_line_and_the_no_spares_rule() {
 
 #[test]
 fn identity_reads_the_apps_lines() {
-    let id = Identity::from_lines("model=Logitech MX25 Baby Board\napps_package=Standalone Radio Apps 0.1.2 for 9.0.2 r17160: Base 0.1.37\napps_on=yes\napps_kept=yes\napps_remove_pending=no\napps_laid=yes\n");
+    let id = Identity::from_lines("model=Logitech MX25 Baby Board\napps_package=Standalone Radio Apps 0.1.2 for 9.0.2 r17164: Base 0.1.37\napps_on=yes\napps_kept=yes\napps_remove_pending=no\napps_laid=yes\n");
     assert_eq!(short_version(&id.apps_package), "0.1.2");
     assert!(id.apps_on && id.apps_kept && id.apps_laid && !id.apps_remove_pending);
 }
@@ -69,18 +69,18 @@ fn identity_reads_the_apps_lines() {
 fn apps_installed_but_not_restarted_are_not_started() {
     let lines = |running: &str, laid: &str| {
         Identity::from_lines(&format!(
-            "apps_package=Standalone Radio Apps 0.1.10 for 9.0.2 r17160: Base 0.1.37\napps_on=yes\napps_laid={}\napps_running={}\n",
+            "apps_package=Standalone Radio Apps 0.1.10 for 9.0.2 r17164: Base 0.1.37\napps_on=yes\napps_laid={}\napps_running={}\n",
             laid, running
         ))
     };
     // the radio still uses the tree of the package before: installed, not started
-    assert!(!lines("Standalone Radio Apps 0.1.5 for 9.0.2 r17160: Base 0.1.37", "yes").apps_started());
+    assert!(!lines("Standalone Radio Apps 0.1.5 for 9.0.2 r17164: Base 0.1.37", "yes").apps_started());
     // after the restart the tree in use is the installed package's
-    assert!(lines("Standalone Radio Apps 0.1.10 for 9.0.2 r17160: Base 0.1.37", "yes").apps_started());
+    assert!(lines("Standalone Radio Apps 0.1.10 for 9.0.2 r17164: Base 0.1.37", "yes").apps_started());
     // a tree with no package line (made before the installer wrote one) counts as started when it is laid
     assert!(lines("", "yes").apps_started());
     // nothing laid over the firmware at this start
-    assert!(!lines("Standalone Radio Apps 0.1.10 for 9.0.2 r17160: Base 0.1.37", "no").apps_started());
+    assert!(!lines("Standalone Radio Apps 0.1.10 for 9.0.2 r17164: Base 0.1.37", "no").apps_started());
 }
 
 /// The apps package's install as the window asks the engine for it.

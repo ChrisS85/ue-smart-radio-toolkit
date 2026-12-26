@@ -33,7 +33,7 @@ PIDFILE=$ROOT/var/run/squeezeplay.pid
 GUARD_WAIT=${SB_BOOT_GUARD_WAIT:-120}
 ALSA=$ROOT/usr/bin/jive_alsa
 ALSA_STOCK=$ROOT/etc/standalonebase/jive_alsa.stock
-ALSA_STOCK_MD5=a8fcbd1e60f368fc0f09b2d21845d5bd
+ALSA_STOCK_MD5=b51e550bd1cdf0b4b68f81c110222eb6
 ALSA_OFF=$ROOT/etc/standalonebase/jive_alsa.off
 TRASH=$MOUNT/.standaloneradioapps-trash
 

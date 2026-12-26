@@ -1,4 +1,4 @@
-# SlimMenusMeta.lua.diff: the changes from community-firmware-9.0.2 9.0.2 r17160, /usr/share/jive/applets/SlimMenus/SlimMenusMeta.lua, to the published standaloneradioapps-1.0.14/payload/mnt/sbdata/applets/SlimMenus/SlimMenusMeta.lua
+# SlimMenusMeta.lua.diff: the changes from community-firmware-9.0.2 9.0.2 r17164, /usr/share/jive/applets/SlimMenus/SlimMenusMeta.lua, to the published standaloneradioapps-1.0.14/payload/mnt/sbdata/applets/SlimMenus/SlimMenusMeta.lua
 --- a/usr/share/jive/applets/SlimMenus/SlimMenusMeta.lua
 +++ b/standaloneradioapps-1.0.14/payload/mnt/sbdata/applets/SlimMenus/SlimMenusMeta.lua
 @@ -21,7 +21,8 @@

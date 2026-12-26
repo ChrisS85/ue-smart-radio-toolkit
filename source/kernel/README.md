@@ -4,7 +4,7 @@
 |---|---|
 | Version | 1.0.7 |
 | Supported devices | UE Smart Radio, Squeezebox Radio |
-| Required firmware | Community Firmware 9.0.2 r17160, SSH enabled |
+| Required firmware | Community Firmware 9.0.2 r17164, SSH enabled |
 
 ## Overview
 
@@ -62,7 +62,7 @@ or the boot loader.
 
 The installer stops without making changes if:
 
-- the firmware is not Community Firmware 9.0.2 r17160;
+- the firmware is not Community Firmware 9.0.2 r17164;
 - the installed kernel is neither of the two and `--accept-unknown` is not given;
 - the radio is running its backup firmware, or a firmware update is in progress;
 - the flash has fewer than 25 free blocks;
@@ -88,7 +88,7 @@ firmware from there.
 - `install.sh`: installer.
 - `VERSION`: version, sizes and checksums verified by the installer.
 - `Image`: Modified kernel 1.0.7 (2.6.26.8-rt16 hf).
-- `Image.original`: Community 9.0.2 kernel (Original), as in the Community Firmware 9.0.2 r17160 image.
+- `Image.original`: Community 9.0.2 kernel (Original), as in the Community Firmware 9.0.2 r17164 image.
 - `source/kernel/`: the three corrections as patches (`series` gives the order) and the kernel configuration.
 - `package.ini`, `state.sh`, `MD5SUMS`: used by the UE Smart Radio Toolkit.
 - `RELEASE_NOTES.md`: the corrections in the Modified kernel, other changes and known issues.

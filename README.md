@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Supported devices | Logitech UE Smart Radio, Logitech Squeezebox Radio |
-| Required firmware | Community Firmware 9.0.2 r17160 (download link below) |
+| Required firmware | Community Firmware 9.0.2 r17164 (download link below) |
 | Installation | UE Smart Radio Toolkit 1.1.56 for Windows (included) and Linux (built from source) |
 
 ## Overview
@@ -70,14 +70,14 @@ the stream to Standalone Radio, which plays it like a radio station.
 | Standalone Radio Apps | 1.0.14 | Package installed on the radio. Adds Live Radio, iHeartRadio, SiriusXM, LiveOne, Pandora, SoundCloud, Bandcamp, AirPlay and Standalone Base, and updates the Home menu and icons. |
 | Custom Wi-Fi Package | 2.2.1.383_hf | Package installed on the radio. Installs an updated Wi-Fi driver and updated Wi-Fi chip firmware. Resolves playback stalls, reconnect delays and dropouts. |
 | Kernel Package | 1.0.7 | Optional package installed on the radio. Installs a Linux kernel with three corrections to SDIO interrupt handling, the interface used by the Wi-Fi chip. Also contains the stock kernel. |
-| Community Firmware | 9.0.2 r17160 | Firmware image for the radio, as published by the Lyrion community. Not modified. |
+| Community Firmware | 9.0.2 r17164 | Firmware image for the radio, as published by the Lyrion community. Not modified. |
 
 ## Compatibility
 
 | Component | Requirement |
 |---|---|
-| Standalone Radio Apps | Community Firmware 9.0.2 r17160 |
-| Kernel Package | Community Firmware 9.0.2 r17160 |
+| Standalone Radio Apps | Community Firmware 9.0.2 r17164 |
+| Kernel Package | Community Firmware 9.0.2 r17164 |
 | Custom Wi-Fi Package | Hardware revision below 9. Logitech firmware 7.4.0 to 7.7.3, or Community Firmware 8 or 9. |
 | UE Smart Radio Toolkit | Windows, or Linux (built from source, `source/toolkit/BUILDING.md`). The PC and the radio on the same network. Remote Login (SSH) enabled on the radio. |
 
@@ -98,9 +98,9 @@ The files are on the [Release page](https://github.com/HieronymusFox/ue-smart-ra
 | `kernel-1.0.7.zip` | Kernel Package. |
 | `SHA256SUMS` | SHA-256 checksums of the four files. |
 
-Community Firmware 9.0.2 r17160 is published by the Community Firmware project:
-<https://sourceforge.net/projects/lmsclients/files/squeezeos/baby_9.0.2_r17160.zip/download>. The zip holds the
-firmware image `baby_9.0.2_r17160.bin`.
+Community Firmware 9.0.2 r17164 is published by the Community Firmware project:
+<https://sourceforge.net/projects/lmsclients/files/squeezeos/baby_9.0.2_r17164.zip/download>. The zip holds the
+firmware image `baby_9.0.2_r17164.bin`.
 
 The release notes of each component are in [`release/`](release).
 
@@ -108,12 +108,12 @@ The release notes of each component are in [`release/`](release).
 
 1. On the radio, enable Remote Login: Home > Settings > Advanced > Remote Login > Enable SSH.
 2. On the PC, run `UESmartRadioToolkit.exe`.
-3. Copy the firmware image `baby_9.0.2_r17160.bin` (taken out of the downloaded zip) and the three package files to the
+3. Copy the firmware image `baby_9.0.2_r17164.bin` (taken out of the downloaded zip) and the three package files to the
    `Packages` folder in the Toolkit's data folder. The data folder is shown at the bottom of the Toolkit window. Click
    Search again.
 4. Select the radio.
 5. Backup card: click Back up. A backup takes about 15 minutes.
-6. Firmware card: if the radio does not have Community Firmware 9.0.2 r17160, click Select package, select the firmware
+6. Firmware card: if the radio does not have Community Firmware 9.0.2 r17164, click Select package, select the firmware
    image, then click Install. On the radio, start the update under Home > Settings > Advanced > Software Update.
 7. Wi-Fi update card: click Select package, select the package, then click Install.
 8. Apps card: click Select package, select the package, then click Install.
@@ -189,7 +189,7 @@ authors.
 
 | Project | Use in this software | Address |
 |---|---|---|
-| Lyrion Music Server and the Community Firmware for Squeezebox players | The packages are installed on Community Firmware 9.0.2 r17160. Playback does not use the music server. | <https://lyrion.org>, <https://github.com/LMS-Community/slimserver>, <https://github.com/ralph-irving/squeezeos>, <https://github.com/ralph-irving/squeezeplay> |
+| Lyrion Music Server and the Community Firmware for Squeezebox players | The packages are installed on Community Firmware 9.0.2 r17164. Playback does not use the music server. | <https://lyrion.org>, <https://github.com/LMS-Community/slimserver>, <https://github.com/ralph-irving/squeezeos>, <https://github.com/ralph-irving/squeezeplay> |
 | Standalone Base and Standalone Radio | Standalone Radio Apps contains modified versions of Standalone Base 0.7.0 and Standalone Radio 0.9.18. They provide storage, the configuration page served by the radio, and radio playback without a server. The changes are commits on the authors' own code in this repository's branches [`standalone-base/ue-smart-radio`](https://github.com/HieronymusFox/ue-smart-radio-toolkit/tree/standalone-base/ue-smart-radio) (from tag 0.7.0; [all changes](https://github.com/HieronymusFox/ue-smart-radio-toolkit/compare/standalone-base-0.7.0...standalone-base/ue-smart-radio)), [`standalone-base/ue-smart-radio-sbbase`](https://github.com/HieronymusFox/ue-smart-radio-toolkit/tree/standalone-base/ue-smart-radio-sbbase) (from the 0.7.2 release commit; [all changes](https://github.com/HieronymusFox/ue-smart-radio-toolkit/compare/standalone-base-0.7.2-da486b8...standalone-base/ue-smart-radio-sbbase)) and [`standalone-radio/ue-smart-radio`](https://github.com/HieronymusFox/ue-smart-radio-toolkit/tree/standalone-radio/ue-smart-radio) (from tag 0.9.18; [all changes](https://github.com/HieronymusFox/ue-smart-radio-toolkit/compare/standalone-radio-0.9.18...standalone-radio/ue-smart-radio)). | <https://github.com/ssbrandsma/SBStandalone-Base>, <https://github.com/ssbrandsma/SBStandalone-Radio> |
 | Atheros AR6002 Wi-Fi driver (AR6kSDK), as included in the Community Firmware | The Custom Wi-Fi Package contains a modified version of this driver and of the Wi-Fi chip firmware. | <https://github.com/ralph-irving/squeezeos> |
 

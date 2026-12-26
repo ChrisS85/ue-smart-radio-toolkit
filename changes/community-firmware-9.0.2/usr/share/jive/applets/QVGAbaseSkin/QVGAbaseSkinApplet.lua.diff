@@ -1,4 +1,4 @@
-# QVGAbaseSkinApplet.lua.diff: the changes from community-firmware-9.0.2 9.0.2 r17160, /usr/share/jive/applets/QVGAbaseSkin/QVGAbaseSkinApplet.lua, to the published standaloneradioapps-1.0.14/payload/mnt/sbdata/applets/QVGAbaseSkin/QVGAbaseSkinApplet.lua
+# QVGAbaseSkinApplet.lua.diff: the changes from community-firmware-9.0.2 9.0.2 r17164, /usr/share/jive/applets/QVGAbaseSkin/QVGAbaseSkinApplet.lua, to the published standaloneradioapps-1.0.14/payload/mnt/sbdata/applets/QVGAbaseSkin/QVGAbaseSkinApplet.lua
 --- a/usr/share/jive/applets/QVGAbaseSkin/QVGAbaseSkinApplet.lua
 +++ b/standaloneradioapps-1.0.14/payload/mnt/sbdata/applets/QVGAbaseSkin/QVGAbaseSkinApplet.lua
 @@ -2140,8 +2140,11 @@

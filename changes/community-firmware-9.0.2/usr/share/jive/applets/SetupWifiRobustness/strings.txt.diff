@@ -1,4 +1,4 @@
-# strings.txt.diff: the changes from community-firmware-9.0.2 9.0.2 r17160, /usr/share/jive/applets/SetupWifiRobustness/strings.txt, to the published standaloneradioapps-1.0.14/payload/mnt/sbdata/applets/SetupWifiRobustness/strings.txt
+# strings.txt.diff: the changes from community-firmware-9.0.2 9.0.2 r17164, /usr/share/jive/applets/SetupWifiRobustness/strings.txt, to the published standaloneradioapps-1.0.14/payload/mnt/sbdata/applets/SetupWifiRobustness/strings.txt
 --- a/usr/share/jive/applets/SetupWifiRobustness/strings.txt
 +++ b/standaloneradioapps-1.0.14/payload/mnt/sbdata/applets/SetupWifiRobustness/strings.txt
 @@ -7,6 +7,12 @@

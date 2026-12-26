@@ -58,7 +58,7 @@ MARK="custom firmware/driver package"
 STOCK_WLAN_902=44d9b02f2d63b151682de7e5381f8932
 # the firmware builds the package's files were checked against on a computer (for messages only: what the package
 # does on a radio is decided from the radio itself, see install/etc/ar6000/guard.sh)
-CHECKED="7.4.0 r7790|7.4.1 r7915|7.4.2 r8423|7.5.0 r8673|7.5.3 r9283|7.5.3 r9377|7.5.4 r9408|7.6.2 r9545|7.7.0 r9546|7.7.1 r9557|7.7.2 r9663|7.7.3 r16676|8.0.1 r16924|8.5.0 r16962|8.5.3 r16974|9.0.1 r17084|9.0.2 r17124|9.0.2 r17146|9.0.2 r17157|9.0.2 r17160"
+CHECKED="7.4.0 r7790|7.4.1 r7915|7.4.2 r8423|7.5.0 r8673|7.5.3 r9283|7.5.3 r9377|7.5.4 r9408|7.6.2 r9545|7.7.0 r9546|7.7.1 r9557|7.7.2 r9663|7.7.3 r16676|8.0.1 r16924|8.5.0 r16962|8.5.3 r16974|9.0.1 r17084|9.0.2 r17124|9.0.2 r17146|9.0.2 r17157|9.0.2 r17160|9.0.2 r17164"
 # md5 of the files earlier versions of this package installed (up to 2.2.1.377, in /lib/atheros and /etc)
 OLD_LOAD="aec8b0826e28e1b565700d29f56f8db1 0b2c1b851dcd2f54dd03a94ff4bdacf5 6b369f57a5b7d5793986db8f73740ba7 1234140fd7d1aeb82b753673a325b5db d5950c07d69f91177209bd782fd53a71 cf27aa508e480e077eca4edf50b42727 b42812e5decf921c206c58670786648a 9c4be10c8057bc678e4cb421bda06509 2d4b760c1e0f4a833b0ebd8292844281"
 OLD_ACT="0849b908d4536f9dee67dfc7dde5d639 405ccf27199a689a57ac369c4f09a7a5 77dfdc65848782daa2bd2d9e2252d9ec 3284632784e6e6bbacd093cbbfc01a71 bd8eaf77c9189fad0cab4c674482b258 59c85d9a0b2f48b7fc71ef7d7d038594"

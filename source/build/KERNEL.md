@@ -10,7 +10,7 @@ builds it from public sources and gives a file equal to the released one byte fo
 | What | Where | SHA-256 or commit |
 |---|---|---|
 | Linux 2.6.26 | https://cdn.kernel.org/pub/linux/kernel/v2.6/linux-2.6.26.tar.xz | `c6f94b0c35c5e6e6a4fe031f9279661816e84e77f072c356867926e3dd354a81` |
-| SqueezeOS kernel patch series for the i.MX25 radio (1,313 patches), folder `src/imx25/patches` | https://github.com/ralph-irving/squeezeos.git | commit `dc63ce3d446885c4835529b4dfca0662c695a9d4` |
+| SqueezeOS kernel patch series for the i.MX25 radio (1,313 patches), folder `src/imx25/patches` | https://github.com/ralph-irving/squeezeos.git | commit `0256f441db96b8dfbcf5ede772b551b185c9f19c` |
 | ARM cross compiler: Sourcery G++ Lite 2010q1-202 for ARM GNU/Linux (GCC 4.4.1), i686 Linux host | https://sources.buildroot.net/arm-2010q1-202-arm-none-linux-gnueabi-i686-pc-linux-gnu.tar.bz2 | `60791a1fea52f6cf229fd71147abf44fe9f8d776edabb1095883a6577842a1d8` |
 | GNU make 3.81 (source) | https://ftp.gnu.org/gnu/make/make-3.81.tar.gz | `16b77de9f013bcd536b7bc1efbe314223aedfe250f9063e33cbb4dfd347215a2` |
 | The kernel package's patches and configuration | `source/kernel/source/kernel/` in this repository | |

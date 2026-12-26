@@ -75,6 +75,6 @@ requests it. Passwords are not saved.
 | Custom Wi-Fi Package | 2.2.1.383_hf |
 | Standalone Radio Apps | 1.0.14 |
 | Kernel Package | 1.0.7 |
-| Community Firmware | 9.0.2 r17160 |
+| Community Firmware | 9.0.2 r17164 |
 
 Each package lists its own device and firmware requirements in its `README.md`.

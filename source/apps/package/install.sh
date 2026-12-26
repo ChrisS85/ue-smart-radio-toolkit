@@ -68,7 +68,7 @@ MOUNTS=$R/proc/mounts
 FWMNT=$R/tmp/standaloneradioapps-fw
 FWDEV=/dev/mtdblock:cramfs
 # the firmware builds this package is for, separated by |; each needs its own firmware folder and its own tests
-ACCEPTED="9.0.2 r17160"
+ACCEPTED="9.0.2 r17164"
 VOL_ID=5
 VOL_NAME=sbdata
 VOL_LEBS=521

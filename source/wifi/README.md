@@ -25,7 +25,7 @@ Supported:
 - UE Smart Radio and Squeezebox Radio with hardware revision below 9 (AR6002 revision 2, TARGET_VERSION 0x20000188).
 - Firmware with kernel release 2.6.26.8-rt16. Verified against twenty firmware images: the twelve Logitech builds from
   7.4.0 r7790 to 7.7.3 r16676, and Community Firmware 8.0.1 r16924, 8.5.0 r16962, 8.5.3 r16974, 9.0.1 r17084 and
-  9.0.2 r17124, r17146, r17157 and r17160.
+  9.0.2 r17124, r17146, r17157, r17160 and r17164.
 
 Not supported:
 

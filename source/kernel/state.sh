@@ -26,7 +26,7 @@
 # The values in @...@ are written in by build.py from VERSION and package.ini: VERSION is not on the radio during a
 # reading. KERNEL_TEST_ROOT is for tests on another computer only: a folder that stands in for the radio's files.
 R=${KERNEL_TEST_ROOT:-}
-FIRMWARE='9.0.2 r17160'
+FIRMWARE='9.0.2 r17164'
 SIZE=3183648
 MD5='ef8572ce9b8f1293cc6e826f3cc1df8a'
 UNAME='#2 PREEMPT RT hf Sun Dec 06 22:17 EST 2026'
@@ -34,9 +34,9 @@ EARLIER_MD5='90a28deef3ef6cfa9562e4de96def408'
 EARLIER_UNAME='#2 PREEMPT RT Mon Nov 30 16:39:29 EST 2026'
 EARLIER2_MD5='07b3c53670c7bd138e075381b8c1f28e'
 EARLIER2_UNAME='#2 PREEMPT RT Wed Dec 02 22:40:03 EST 2026'
-OWN_HEAD_MD5='1fa7e278693b22ca3ea544483bf399e3'
+OWN_HEAD_MD5='88317c3bff0661f9c1e123c4942dea7a'
 OWN_TAIL_MD5='7e44c9ae49efc6f640b2e6dcabdea181'
-OWN_UNAME='#1 PREEMPT RT Tue Nov 3 12:29:36 EST 2026'
+OWN_UNAME='#1 PREEMPT RT Fri Dec 11 18:05:51 EST 2026'
 SKIP=777
 COUNT=3
 FROM=1057

@@ -12,8 +12,8 @@ to their authors and remain under their licenses.
 - Community Firmware for Squeezebox Radio (SqueezeOS and SqueezePlay): <https://github.com/ralph-irving/squeezeos>,
   <https://github.com/ralph-irving/squeezeplay>. Firmware images:
   <https://sourceforge.net/projects/lmsclients/files/squeezeos/>.
-- Use: the packages are installed on Community Firmware 9.0.2 r17160, not modified, published at
-  <https://sourceforge.net/projects/lmsclients/files/squeezeos/baby_9.0.2_r17160.zip/download>. Standalone Radio Apps
+- Use: the packages are installed on Community Firmware 9.0.2 r17164, not modified, published at
+  <https://sourceforge.net/projects/lmsclients/files/squeezeos/baby_9.0.2_r17164.zip/download>. Standalone Radio Apps
   replaces several firmware files on the radio (ten core Lua files, menu and applet files, `watchdog.conf`,
   `jive_alsa`, `busybox`, zlib); the Custom Wi-Fi Package replaces `loadAR6000l.sh`, `wlan` and `wpa_action`. Every
   replaced file, its original and the diff are listed in `changes/`.

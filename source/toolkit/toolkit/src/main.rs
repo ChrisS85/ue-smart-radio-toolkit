@@ -4455,8 +4455,8 @@ mod tests {
         let kernel = card_of(Kind::Kernel, Some(&state(&format!("fits=yes\ncurrent={ORIGINAL}\n"))), false, &folder, None);
         assert_eq!(kernel, Card { text: "Community 9.0.2 kernel (Original) is installed.".to_string(), open: true, remove: false, select: true, action: None, restart: None });
         // firmware: the radio's own version by the name firmware files get; nothing about updates with no newer one
-        let id = radio("9.0.2 r17160");
-        assert_eq!(firmware_card(&id, &[firmware_file("9.0.2 r17160", &[5]), firmware_file("7.7.3 r16676", &[5])], None), ("Community Firmware 9.0.2 is installed.".to_string(), None));
+        let id = radio("9.0.2 r17164");
+        assert_eq!(firmware_card(&id, &[firmware_file("9.0.2 r17164", &[5]), firmware_file("7.7.3 r16676", &[5])], None), ("Community Firmware 9.0.2 is installed.".to_string(), None));
         assert_eq!(firmware_card(&radio("7.7.3 r16676"), &[], None).0, "Logitech firmware 7.7.3 is installed.");
         assert_eq!(firmware_card(&radio("10.0.0 r16857"), &[], None).0, "UE Smart Radio firmware 10.0.0 is installed.");
     }
@@ -4488,9 +4488,9 @@ mod tests {
         assert_eq!(card_of(Kind::Apps, Some(&state("fits=yes\ninstalled=\n")), false, &folder(), None).text, "Not installed.");
         // firmware: a newer file made for another hardware version, and an older file
         let id = radio("7.7.3 r16676");
-        assert_eq!(firmware_card(&id, &[firmware_file("9.0.2 r17160", &[7]), firmware_file("7.7.2 r9000", &[5])], None).0, "Logitech firmware 7.7.3 is installed.");
+        assert_eq!(firmware_card(&id, &[firmware_file("9.0.2 r17164", &[7]), firmware_file("7.7.2 r9000", &[5])], None).0, "Logitech firmware 7.7.3 is installed.");
         // and the known-right one
-        assert_eq!(firmware_card(&id, &[firmware_file("9.0.2 r17160", &[5])], None).0, "Logitech firmware 7.7.3 is installed. Update available.");
+        assert_eq!(firmware_card(&id, &[firmware_file("9.0.2 r17164", &[5])], None).0, "Logitech firmware 7.7.3 is installed. Update available.");
     }
 
     /// The list of one card only, newest first, "newest" and "on this radio" beside their lines,
@@ -4513,7 +4513,7 @@ mod tests {
         assert_eq!(Slot::Package(Kind::Wifi).name(), "Wi-Fi");
         assert_eq!(Slot::Firmware.name(), "Firmware");
         // firmware files the same way
-        let lines = firmware_lines(&radio("7.7.3 r16676"), &[firmware_file("9.0.2 r17160", &[5]), firmware_file("7.7.3 r16676", &[5])]);
+        let lines = firmware_lines(&radio("7.7.3 r16676"), &[firmware_file("9.0.2 r17164", &[5]), firmware_file("7.7.3 r16676", &[5])]);
         let said: Vec<(&str, &str)> = lines.iter().map(|l| (l.name.as_str(), l.note.as_str())).collect();
         assert_eq!(said, [("Community Firmware 9.0.2", "newest"), ("Logitech firmware 7.7.3", "on this radio")]);
         // a radio that has the newest: the one line says one thing
@@ -4545,11 +4545,11 @@ mod tests {
         assert_eq!(action_label(&apps[0], "0.1.13", false), "Install 0.1.12");
         // firmware: the newest, newer than the radio's, is an update; any other is installed by its number
         let id = radio("7.7.3 r16676");
-        let found = [firmware_file("9.0.2 r17160", &[5]), firmware_file("7.7.3 r16676", &[5])];
+        let found = [firmware_file("9.0.2 r17164", &[5]), firmware_file("7.7.3 r16676", &[5])];
         let lines = firmware_lines(&id, &found);
         assert_eq!(firmware_card(&id, &found, Some(&lines[0])).1.as_deref(), Some("Update"));
         assert_eq!(firmware_card(&id, &found, Some(&lines[1])).1.as_deref(), Some("Install 7.7.3"));
-        assert_eq!(firmware_card(&radio("9.0.2 r17160"), &found, Some(&lines[0])).1.as_deref(), Some("Install 9.0.2"));
+        assert_eq!(firmware_card(&radio("9.0.2 r17164"), &found, Some(&lines[0])).1.as_deref(), Some("Install 9.0.2"));
         // before a selection: none
         assert_eq!(card_of(Kind::Apps, Some(&apps_state), false, &folder, None).action, None);
         assert_eq!(firmware_card(&id, &found, None).1, None);
@@ -4693,7 +4693,7 @@ mod tests {
         let row = |known: Known| Row { radio: Radio { address: Ipv4Addr::new(192, 168, 1, 85), hardware: [0; 6], answered_discovery: false, remote_login: false, ssh_banner: String::new() }, known, password: String::new(), reads: 0 };
         assert_eq!(Toolkit::pill(&row(Known::Reading), &folder).0, "Reading...");
         assert_eq!(Toolkit::pill(&row(Known::PasswordNeeded), &folder).0, "Password needed");
-        let mut id = radio("9.0.2 r17160");
+        let mut id = radio("9.0.2 r17164");
         id.states.insert(Kind::Wifi, state("fits=yes\ninstalled=2.2.1.381_hf\n"));
         assert_eq!(Toolkit::pill(&row(Known::Read(Box::new(id))), &folder).0, "2.2.1.381_hf");
     }
@@ -4730,7 +4730,7 @@ mod tests {
         let ours = [0x00, 0x04, 0x20, 0xaa, 0xbb, 0xcc];
         let other = [0x10, 0x20, 0x30, 0x40, 0x50, 0x60];
         let with = |text: &str| {
-            let mut id = radio("9.0.2 r17160");
+            let mut id = radio("9.0.2 r17164");
             id.states.insert(Kind::Kernel, state(text));
             Known::Read(Box::new(id))
         };
@@ -4779,7 +4779,7 @@ mod tests {
     /// UESR_FAKE_RADIO's file: a radio's own lines, the states by kind, the address.
     #[test]
     fn the_fake_radio_is_read_from_its_lines() {
-        let row = fake_row("model= Logitech MX25 Baby Board\nrevision= 0005\nfirmware=9.0.2 r17160\nname=Radio-1\nhardware_address=00:04:20:aa:bb:cc\naddress=192.168.1.99\nstate.Wi-Fi.fits=yes\nstate.Wi-Fi.installed=2.2.1.380_hf\nstate.Kernel.fits=yes\nstate.Kernel.current=Community 9.0.2 kernel (Original)\nshow.select=Apps\n");
+        let row = fake_row("model= Logitech MX25 Baby Board\nrevision= 0005\nfirmware=9.0.2 r17164\nname=Radio-1\nhardware_address=00:04:20:aa:bb:cc\naddress=192.168.1.99\nstate.Wi-Fi.fits=yes\nstate.Wi-Fi.installed=2.2.1.380_hf\nstate.Kernel.fits=yes\nstate.Kernel.current=Community 9.0.2 kernel (Original)\nshow.select=Apps\n");
         let Known::Read(id) = &row.known else { panic!("not read") };
         assert_eq!((row.radio.address, row.radio.hardware[..3].to_vec()), (Ipv4Addr::new(192, 168, 1, 99), vec![0x00, 0x04, 0x20]));
         assert_eq!((id.name.as_str(), id.hardware_revision, id.hardware_address.as_str()), ("Radio-1", Some(5), "00:04:20:AA:BB:CC"));
@@ -4794,12 +4794,12 @@ mod tests {
     #[test]
     fn correction_1_the_kernel_card_without_a_kernel_package() {
         let radio = |firmware: &str, build: &str| Identity { model: "Logitech MX25 Baby Board".to_string(), firmware: firmware.to_string(), kernel: "2.6.26.8-rt16".to_string(), kernel_build: build.to_string(), ..Identity::default() };
-        let original = radio("9.0.2 r17160", "#1 PREEMPT RT Tue Nov 3 12:29:36 EST 2026");
+        let original = radio("9.0.2 r17164", "#1 PREEMPT RT Fri Dec 11 18:05:51 EST 2026");
         assert_eq!(package_card(Kind::Kernel, &original, &[], None), Card { text: "Community 9.0.2 kernel (Original) is installed.".to_string(), open: true, select: true, ..Card::default() });
-        let modified = radio("9.0.2 r17160", "#2 PREEMPT RT hf Sun Dec 06 22:17 EST 2026");
+        let modified = radio("9.0.2 r17164", "#2 PREEMPT RT hf Sun Dec 06 22:17 EST 2026");
         assert_eq!(package_card(Kind::Kernel, &modified, &[], None).text, "Modified kernel (2.6.26.8-rt16 hf) is installed.");
         // known-wrong: a kernel the facts do not know gets no sentence, and no other card borrows the kernel's name
-        assert_eq!(package_card(Kind::Kernel, &radio("9.0.2 r17160", "#2 PREEMPT RT by hand"), &[], None).text, "");
+        assert_eq!(package_card(Kind::Kernel, &radio("9.0.2 r17164", "#2 PREEMPT RT by hand"), &[], None).text, "");
         assert_eq!(package_card(Kind::Kernel, &radio("7.7.3 r16676", "#1 PREEMPT RT 2012"), &[], None).text, "");
         assert_eq!(package_card(Kind::Apps, &original, &[], None).text, "Not installed.");
         // and a kernel package's own answer is used in place of the facts, also when it names no kernel
@@ -4910,14 +4910,14 @@ mod tests {
         let folder = folder();
         // Firmware: a file made for this radio and newer than the radio's; else the version
         let old = radio("7.7.3 r16676");
-        assert_eq!(firmware_label(&old, &[firmware_file("9.0.2 r17160", &[5])]), ("Update available".to_string(), 2));
+        assert_eq!(firmware_label(&old, &[firmware_file("9.0.2 r17164", &[5])]), ("Update available".to_string(), 2));
         // known-wrong: a newer file that does not fit, a file that is not newer, no file
-        assert_eq!(firmware_label(&old, &[firmware_file("9.0.2 r17160", &[7])]), ("7.7.3".to_string(), 1));
-        assert_eq!(firmware_label(&radio("9.0.2 r17160"), &[firmware_file("9.0.2 r17160", &[5]), firmware_file("7.7.3 r16676", &[5])]), ("9.0.2".to_string(), 1));
+        assert_eq!(firmware_label(&old, &[firmware_file("9.0.2 r17164", &[7])]), ("7.7.3".to_string(), 1));
+        assert_eq!(firmware_label(&radio("9.0.2 r17164"), &[firmware_file("9.0.2 r17164", &[5]), firmware_file("7.7.3 r16676", &[5])]), ("9.0.2".to_string(), 1));
         assert_eq!(firmware_label(&old, &[]), ("7.7.3".to_string(), 1));
         // Kernel: the state's own `update` with a valid kernel package in the folder; else the kernel's number
         let ours = "Modified kernel (2.6.26.8-rt16 hf)";
-        let mut id = Identity { kernel: "2.6.26.8-rt16".to_string(), kernel_build: "#2 PREEMPT RT hf Sun Dec 06 22:17 EST 2026".to_string(), ..radio("9.0.2 r17160") };
+        let mut id = Identity { kernel: "2.6.26.8-rt16".to_string(), kernel_build: "#2 PREEMPT RT hf Sun Dec 06 22:17 EST 2026".to_string(), ..radio("9.0.2 r17164") };
         id.states.insert(Kind::Kernel, state(&format!("fits=yes\ncurrent={ours}\nupdate=yes\n")));
         assert_eq!(kernel_label(&id, &folder), ("Update available".to_string(), 2));
         // known-wrong: a state with no `update`; `update` with no valid kernel package in the folder; no state

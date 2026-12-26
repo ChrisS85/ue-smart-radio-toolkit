@@ -1,4 +1,4 @@
-# AlarmSnoozeApplet.lua.diff: the changes from community-firmware-9.0.2 9.0.2 r17160, /usr/share/jive/applets/AlarmSnooze/AlarmSnoozeApplet.lua, to the published standaloneradioapps-1.0.14/payload/mnt/sbdata/applets/AlarmSnooze/AlarmSnoozeApplet.lua
+# AlarmSnoozeApplet.lua.diff: the changes from community-firmware-9.0.2 9.0.2 r17164, /usr/share/jive/applets/AlarmSnooze/AlarmSnoozeApplet.lua, to the published standaloneradioapps-1.0.14/payload/mnt/sbdata/applets/AlarmSnooze/AlarmSnoozeApplet.lua
 --- a/usr/share/jive/applets/AlarmSnooze/AlarmSnoozeApplet.lua
 +++ b/standaloneradioapps-1.0.14/payload/mnt/sbdata/applets/AlarmSnooze/AlarmSnoozeApplet.lua
 @@ -27,6 +27,17 @@
