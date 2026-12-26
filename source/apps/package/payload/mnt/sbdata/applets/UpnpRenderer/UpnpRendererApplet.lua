@@ -55,6 +55,10 @@ local SUBSCRIPTION_SECONDS = 1800
 
 local DEVICE_TYPE = "urn:schemas-upnp-org:device:MediaRenderer:1"
 
+-- declared here because makeTrack uses it long before the body below; a local
+-- defined after its use resolves to a global and fails at runtime
+local transportUrl
+
 local SERVICES = {
 	{ name = "AVTransport", type = "urn:schemas-upnp-org:service:AVTransport:1",
 	  id = "urn:upnp-org:serviceId:AVTransport" },
@@ -255,7 +259,7 @@ local function makeTrack(url, didl, session)
 		title = info.title or fileNameOf(url),
 		artist = info.artist,
 		album = info.album,
-		artworkUrl = info.artworkUrl,
+		artworkUrl = transportUrl(info.artworkUrl),
 		duration = info.duration or 0,
 		mime = info.mime,
 		suffix = suffix ~= "" and suffix or nil,
@@ -619,6 +623,25 @@ end
 
 local function fault(code, description) return nil, code, description end
 
+--[[ Reaching a TLS server
+
+The decoder has no TLS of its own, which is why an https URI used to be refused
+outright. The radio runs sbproxy (127.0.0.1:8765) for exactly this, so an https
+URI is rewritten into the proxy's form and played from there; anything else that
+is not plain http is still refused.
+--]]
+local PROXY = "http://127.0.0.1:8765/https/"
+
+transportUrl = function(url)
+	if type(url) ~= "string" or url == "" then return nil, "no address" end
+	if string.match(url, "^http://") then return url end
+	if string.lower(string.sub(url, 1, 8)) == "https://" then
+		if string.find(url, "@", 1, true) then return nil, "credentials in the address are not supported" end
+		return PROXY .. string.sub(url, 9)
+	end
+	return nil, "only http and https streams are supported"
+end
+
 local function checkInstance(args)
 	local id = args.InstanceID
 	if id ~= nil and id ~= "" and tonumber(id) ~= 0 then return false end
@@ -639,12 +662,11 @@ function AVT.SetAVTransportURI(self, args)
 		self.session = self.session + 1
 		return {}
 	end
-	if not string.match(url, "^http://") then
-		return fault(string.match(url, "^https://") and 716 or 714,
-			string.match(url, "^https://") and "HTTPS streams are not supported" or nil)
-	end
+	-- the URI is kept as the controller sent it and played through the proxy
+	local playUrl, problem = transportUrl(url)
+	if not playUrl then return fault(714, problem) end
 	local session = self.session + 1
-	local track = makeTrack(url, args.CurrentURIMetaData, session)
+	local track = makeTrack(playUrl, args.CurrentURIMetaData, session)
 	if not formatSupported(track) then return fault(714, "Unsupported audio format: " .. tostring(track.mime)) end
 	self.session = session
 	self.uri, self.meta, self.pending = url, track.didl, track
@@ -655,12 +677,12 @@ function AVT.SetNextAVTransportURI(self, args)
 	local url = args.NextURI or ""
 	if url == "" then
 		self.nextTrack = nil
-	elseif string.match(url, "^http://") then
-		local track = makeTrack(url, args.NextURIMetaData, self.session)
+	else
+		local playUrl, problem = transportUrl(url)
+		if not playUrl then return fault(714, problem) end
+		local track = makeTrack(playUrl, args.NextURIMetaData, self.session)
 		if not formatSupported(track) then return fault(714, "Unsupported audio format: " .. tostring(track.mime)) end
 		self.nextTrack = track
-	else
-		return fault(716, "HTTPS streams are not supported")
 	end
 	if self:_active() then
 		callSubsonic("subsonicSetNextExternal", self.nextTrack and copyTrack(self.nextTrack) or nil)

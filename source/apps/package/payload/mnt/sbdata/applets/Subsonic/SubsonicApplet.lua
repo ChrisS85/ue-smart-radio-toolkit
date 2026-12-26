@@ -2396,6 +2396,19 @@ function subsonicPlayExternal(self, track, startAt)
 	if type(track) ~= "table" or type(track.url) ~= "string" or not _parseHttpUrl(track.url) then
 		return false
 	end
+	--[[ A controller rarely sends a usable MIME ("*"), and a Subsonic stream URL
+	without format= serves the file's own coding, which this decoder may not take
+	(a FLAC played as mp3 is silence). Ask the same server to convert, exactly as
+	a browsed track does when its suffix is unsupported.
+	--]]
+	local mime = string.lower(tostring(track.mime or ""))
+	if (mime == "" or mime == "*" or mime == "audio/*") and
+		string.find(track.url, "/rest/stream", 1, true) and
+		not string.find(track.url, "format=", 1, true) then
+		track.url = track.url .. (string.find(track.url, "?", 1, true) and "&" or "?") ..
+			"format=mp3&maxBitRate=320"
+		track.mime = "audio/mpeg"
+	end
 	track.id = track.id or ("external:" .. track.url)
 	-- Pushed by the UPnP renderer: mark it so the Now Playing screen knows the
 	-- position and transport flags come from a controller, not from a browse.
