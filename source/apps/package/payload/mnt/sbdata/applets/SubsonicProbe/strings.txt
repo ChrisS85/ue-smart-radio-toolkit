@@ -1,0 +1,8 @@
+SUBSONIC_PROBE
+	EN	Subsonic (probe)
+
+PROBE_PLAY_RANDOM
+	EN	Play a random song
+
+PROBE_SETTINGS
+	EN	Server
