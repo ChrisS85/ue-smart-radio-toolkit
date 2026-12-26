@@ -54,6 +54,14 @@ const IDENTIFY: &str = concat!(
     // keeps for blocks that go bad later
     "echo \"flash_bad=`cat /sys/class/ubi/ubi0/bad_peb_count 2>/dev/null`\"; ",
     "echo \"flash_spare=`cat /sys/class/ubi/ubi0/reserved_for_bad 2>/dev/null`\"; ",
+    // what a firmware update needs of it (`firmware::Flash`): the partitions with their numbers, the numbers that have
+    // a device file, the volume the radio started from, the free blocks, each volume's blocks and the size of a block
+    "M=; while read d s e n; do case \"$d\" in mtd*) M=\"$M$d$n,\";; esac; done 2>/dev/null < /proc/mtd; echo \"mtd=$M\"; ",
+    "echo \"mtd_files=`ls /dev/mtd 2>/dev/null | tr '\\n' ' '`\"; ",
+    "echo \"started_from=`tr ' ' '\\n' 2>/dev/null < /proc/cmdline | grep '^root=' | cut -d: -f2`\"; ",
+    "echo \"flash_free=`cat /sys/class/ubi/ubi0/avail_eraseblocks 2>/dev/null`\"; ",
+    "echo \"flash_block=`cat /sys/class/ubi/ubi0/eraseblock_size 2>/dev/null`\"; ",
+    "M=; for d in /sys/class/ubi/ubi0_*; do [ -f $d/name ] && M=\"$M`cat $d/name`:`cat $d/reserved_ebs`,\"; done; echo \"volumes=$M\"; ",
     // the kernel package: whether an earlier kernel is kept beside the radio's (the volume
     // kernel_prev: the package's installer has run), and only then what the kernel volume holds, as the md5 of its
     // first bytes at the sizes of the two kernels this program carries (a test holds them equal to the package's).
@@ -65,7 +73,9 @@ const IDENTIFY: &str = concat!(
     "echo \"applets=`ls /usr/share/jive/applets 2>/dev/null | tr '\\n' ' '`\"; ",
     "echo \"free_storage_kb=`df -k /mnt/storage 2>/dev/null | tail -n 1 | awk '{print $4}'`\"; ",
     "echo \"free_applets_kb=`df -k /usr/share/jive/applets 2>/dev/null | tail -n 1 | awk '{print $4}'`\"; ",
-    "echo \"firmware_file=`ls /media/toolkit/ 2>/dev/null | grep '\\.bin$' | head -n 1`\"; ",
+    // "left": the link is there without a whole file behind it (a copy that broke off; or, after a firmware update, the
+    // apps volume is not mounted)
+    "F=`ls /media/toolkit/ 2>/dev/null | grep '\\.bin$' | head -n 1`; [ -z \"$F\" ] && [ -L /media/toolkit ] && F=left; echo \"firmware_file=$F\"; ",
     "echo \"network=`wpa_cli -i eth1 status 2>/dev/null | grep '^ssid=' | cut -d= -f2-`\"; ",
     "echo \"signal_dbm=`iwconfig eth1 2>/dev/null | grep -o 'Signal level[:=]-[0-9]*' | grep -o -e '-[0-9]*'`\""
 );
@@ -125,6 +135,8 @@ pub struct Identity {
     pub flash_bad: Option<u32>,
     /// Spare blocks UBI keeps for blocks that go bad later.
     pub flash_spare: Option<u32>,
+    /// The flash as a firmware update finds it.
+    pub flash: firmware::Flash,
     /// An earlier kernel is kept beside the radio's (the volume kernel_prev exists).
     pub kernel_kept: bool,
     /// What the kernel volume holds: the md5 of its first bytes at the size of the Modified kernel, and the md5 of
@@ -137,7 +149,8 @@ pub struct Identity {
     pub streaming_apps: Vec<String>,
     pub free_storage_kb: Option<u64>,
     pub free_applets_kb: Option<u64>,
-    /// A firmware file the Toolkit put on the radio for the radio's own Software Update menu; empty when there is none.
+    /// A firmware file the Toolkit put on the radio for the radio's own Software Update menu; empty when there is none,
+    /// "left" when only its link shows (`firmware::LEFT`).
     pub firmware_file: String,
     /// The name of the Wi-Fi network the radio is on; empty when it is not on Wi-Fi.
     pub network: String,
@@ -232,6 +245,7 @@ impl Identity {
             apps_running: get("apps_running"),
             flash_bad: get("flash_bad").parse().ok(),
             flash_spare: get("flash_spare").parse().ok(),
+            flash: firmware::Flash::from_lines(&get),
             kernel_kept: get("kernel_kept") == "yes",
             kernel_md5: get("kernel_md5"),
             kernel_md5_tail: get("kernel_md5_tail"),
@@ -331,7 +345,15 @@ fn preferred() -> russh::Preferred {
 }
 
 async fn login(address: Ipv4Addr, password: &str) -> Result<Session, LinkError> {
-    let config = Arc::new(client::Config { inactivity_timeout: Some(Duration::from_secs(20)), preferred: preferred(), ..Default::default() });
+    login_for(address, password, QUIET).await
+}
+
+/// How many seconds a radio may be silent before its connection counts as lost.
+const QUIET: u64 = 20;
+
+/// As `login`; `quiet`: a longer silence for a connection that is worth keeping (a backup's).
+async fn login_for(address: Ipv4Addr, password: &str, quiet: u64) -> Result<Session, LinkError> {
+    let config = Arc::new(client::Config { inactivity_timeout: Some(Duration::from_secs(quiet)), preferred: preferred(), ..Default::default() });
     let connect = client::connect(config, (address, 22), Accept);
     // 30 s: the last Logitech firmware's dropbear 0.49 waits about 9 s before its first line,
     // then the old key exchange is slow on the radio's processor
@@ -356,12 +378,35 @@ async fn login(address: Ipv4Addr, password: &str) -> Result<Session, LinkError> 
 /// closed and the answer is `LinkError::Stopped`: the connection stays, so that the caller can still tidy up on the
 /// radio.
 async fn exec(session: &Session, command: &str, input: Option<&[u8]>, seconds: u64, progress: &dyn Fn(usize) -> bool) -> Result<(Option<u32>, Vec<u8>), LinkError> {
+    exec_counted(session, command, input, seconds, progress, &|_| {}).await
+}
+
+/// Bytes to send, and who hears how many have gone out. The connection asks for more as the radio takes them.
+struct Counted<'a> {
+    left: &'a [u8],
+    sent: &'a dyn Fn(usize),
+}
+
+impl tokio::io::AsyncRead for Counted<'_> {
+    fn poll_read(mut self: std::pin::Pin<&mut Self>, _: &mut std::task::Context<'_>, buf: &mut tokio::io::ReadBuf<'_>) -> std::task::Poll<std::io::Result<()>> {
+        let (now, later) = self.left.split_at(buf.remaining().min(self.left.len()));
+        buf.put_slice(now);
+        self.left = later;
+        if !now.is_empty() {
+            (self.sent)(now.len());
+        }
+        std::task::Poll::Ready(Ok(()))
+    }
+}
+
+/// `exec`, with `sent` hearing the bytes of `input` as they go out.
+async fn exec_counted(session: &Session, command: &str, input: Option<&[u8]>, seconds: u64, progress: &dyn Fn(usize) -> bool, sent: &dyn Fn(usize)) -> Result<(Option<u32>, Vec<u8>), LinkError> {
     let run = async {
         let other = |e: russh::Error| LinkError::Other(e.to_string());
         let mut channel = session.channel_open_session().await.map_err(other)?;
         channel.exec(true, command).await.map_err(other)?;
         if let Some(bytes) = input {
-            channel.data(bytes).await.map_err(other)?;
+            channel.data(Counted { left: bytes, sent }).await.map_err(other)?;
         }
         channel.eof().await.map_err(other)?;
         let (mut out, mut code) = (Vec::new(), None);
@@ -515,6 +560,11 @@ pub fn rename(address: Ipv4Addr, password: &str, expected: &Identity, name: &str
         }
     })
 }
+
+#[cfg(test)]
+mod send_tests;
+#[cfg(all(test, windows))]
+mod update_tests;
 
 #[cfg(test)]
 mod tests {

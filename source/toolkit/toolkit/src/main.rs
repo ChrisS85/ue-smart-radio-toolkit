@@ -18,6 +18,9 @@ use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+mod cli;
+mod online;
+
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const INK: Color32 = Color32::from_rgb(28, 28, 27);
@@ -125,12 +128,27 @@ struct Folder {
     packages: Vec<Listed>,
     /// The firmware files, newest first.
     firmware: Vec<firmware::Found>,
-    /// How many times the folder has been listed: a selection made before the last listing is dropped.
+    /// How many times the folder has been listed: a selection made before the last listing is looked up in it again.
     listing: u64,
     /// The firmware files of that listing are in (they take longer to read than the packages).
     firmware_listed: bool,
     /// What the folder held when it was listed, to tell whether it has changed since.
     stamp: Stamp,
+}
+
+/// Whether a radio is still being read: nothing is in yet, or what takes long, the kernel, is still to come. The window is
+/// drawn again until it is in.
+fn still_reading(known: &Known) -> bool {
+    match known {
+        Known::Reading => true,
+        Known::Read(id) => id.states_unread,
+        _ => false,
+    }
+}
+
+/// Whether a radio of the table is read again when the packages folder brought a new state script.
+fn read_again(row: &Row, working: &[Ipv4Addr], but: Option<Ipv4Addr>) -> bool {
+    matches!(row.known, Known::Read(_)) && !working.contains(&row.radio.address) && but != Some(row.radio.address)
 }
 
 /// What tells whether a folder has changed: its files' names, sizes and times of last change, in order.
@@ -148,6 +166,40 @@ fn folder_stamp(folder: &Path) -> Stamp {
         .collect();
     stamp.sort();
     stamp
+}
+
+/// The looks at the packages folder: when a change in it is taken up.
+#[derive(Default)]
+struct FolderLooks {
+    seen: Option<Stamp>,
+    same: u32,
+}
+
+impl FolderLooks {
+    /// One look: `listed` is what the folder held when it was listed, `now` what it holds. True when the change is to be
+    /// taken up: two looks in a row agree, so no file is still growing, and `readable` says that the new files can be
+    /// opened (Windows keeps a file closed to others while it copies it; after 15 looks one that cannot be opened no longer
+    /// holds up the rest). `held`: something is under way that a new listing would disturb; the change waits.
+    fn look(&mut self, listed: &Stamp, now: Stamp, held: bool, readable: impl Fn(&[&str]) -> bool) -> bool {
+        if *listed == now {
+            *self = FolderLooks::default();
+            return false;
+        }
+        if self.seen.as_ref() != Some(&now) {
+            *self = FolderLooks { seen: Some(now), same: 1 };
+            return false;
+        }
+        self.same += 1;
+        let new: Vec<&str> = now.iter().filter(|e| !listed.contains(e)).map(|e| e.0.as_str()).collect();
+        !held && (self.same > 15 || readable(&new))
+    }
+}
+
+/// A selection made from an earlier listing, as it is in the lines of the new one: the same thing of the same file; none
+/// when it is no longer there.
+fn carried(choice: &Choice, listing: u64, lines: &[Line]) -> Option<Choice> {
+    let same = |l: &&Line| l.selectable && l.path == choice.line.path && l.item == choice.line.item && l.version == choice.line.version;
+    lines.iter().find(same).map(|line| Choice { listing, line: line.clone() })
 }
 
 /// A card of the radio picked that takes a package from the folder.
@@ -187,7 +239,7 @@ struct Line {
     /// Which of the package's items the line is.
     item: usize,
     version: String,
-    /// What the Install button names: "1.2.2", "Modified kernel 1.2.3", "9.0.2".
+    /// What the Install button names: "1.2.2", "Modified kernel 1.2.3", "9.0.2 r17164".
     what: String,
 }
 
@@ -286,18 +338,166 @@ enum Fw {
     Bad(String, String),
 }
 
-/// A firmware offered from this PC to one radio: the radio finds this PC as a music library and lists the
-/// update in its own Settings, Advanced, Software Update menu; a person picks it with the knob. Nothing is put on the
-/// radio's storage. Dropping it stops the offer.
+/// How a firmware gets into the radio's own Settings, Advanced, Software Update menu, where a person picks it with the
+/// knob.
+enum Offered {
+    /// From this PC: the radio finds this PC as a music library and lists the update. Nothing is put on the
+    /// radio's storage. Dropping it stops the offer.
+    Served(radiolink::offer::Offer),
+    /// The file is copied to the radio: a radio that runs the apps is connected to its own library and does not
+    /// look for another one.
+    Copied(Copied),
+}
+
+/// How far a copied firmware is.
+#[derive(Clone, Copy, PartialEq)]
+enum Copied {
+    /// The file is on its way (0 to 1).
+    Sending(f32),
+    /// The radio lists it.
+    Ready,
+    /// The radio's own updater is writing it.
+    Installing,
+    /// The radio runs it, and is still starting or restarts once more.
+    Finishing,
+    /// The radio has not come back to the network.
+    Lost,
+    /// Stop was pressed: the file is taken off.
+    Stopping,
+}
+
+/// A firmware on its way to one radio's Software Update menu.
 struct Offering {
-    offer: radiolink::offer::Offer,
+    way: Offered,
+    /// Tells this one from a later one for the same radio.
+    key: Instant,
     radio: Ipv4Addr,
-    /// "Community Firmware 9.0.2"
+    /// "Community Firmware 9.0.2 r17164"
     name: String,
-    /// The radio's firmware before, so that the new one is seen after its restart.
-    before: String,
+    /// A served firmware: what is known of it since the radio has it whole.
+    stage: Option<firmware::Watched>,
     /// Set by the watcher once the radio came back.
     result: Option<(bool, String)>,
+}
+
+impl Offering {
+    /// Whether something still goes on: another radio waits until it is over.
+    fn running(&self) -> bool {
+        self.result.is_none()
+            && match &self.way {
+                Offered::Served(offer) => offer.status().running,
+                Offered::Copied(_) => true,
+            }
+    }
+
+    fn way_is_not(&self, now: Copied) -> bool {
+        !matches!(self.way, Offered::Copied(w) if w == now)
+    }
+
+    /// Whether the radio is at work with a copied file, and how far: nothing else is started on it then.
+    fn at_work(&self) -> Option<f32> {
+        match self.way {
+            Offered::Copied(Copied::Sending(p)) if self.result.is_none() => Some(p * 0.4),
+            Offered::Copied(Copied::Installing) if self.result.is_none() => Some(0.6),
+            Offered::Copied(Copied::Finishing | Copied::Lost) if self.result.is_none() => Some(0.9),
+            Offered::Copied(Copied::Stopping) if self.result.is_none() => Some(0.95),
+            _ => None,
+        }
+    }
+}
+
+/// The Firmware card's words for a copied file, with the bar's part (none: no bar) and whether Stop is there.
+fn copied_words(name: &str, now: Copied) -> (String, Option<f32>, bool) {
+    match now {
+        Copied::Sending(p) => (format!("Copying {} to the radio.", name), Some(p), true),
+        Copied::Ready => (menu_words(name), None, true),
+        Copied::Installing => (installing_words(name), None, false),
+        Copied::Finishing => (finishing_words(name), None, false),
+        Copied::Lost => (LOST.to_string(), None, false),
+        Copied::Stopping => ("Stopping.".to_string(), None, false),
+    }
+}
+
+/// What to do at the radio.
+fn menu_words(name: &str) -> String {
+    format!("On the radio, navigate to: Home > Settings > Advanced > Software Update. {} will appear in that menu shortly. Keep this window open.", name)
+}
+
+fn installing_words(name: &str) -> String {
+    format!("Installing {}. The radio may restart twice. Do not use the radio until the update is complete. Keep this window open.", name)
+}
+
+const LOST: &str = "The radio will drop from the network. If it does not re-join and its Wi-Fi symbol stays red, turn the radio off and back on once with the power button. Do not use the network menu to attempt to reconnect. Keep this window open.";
+
+fn finishing_words(name: &str) -> String {
+    format!("{} is installed. Waiting for the radio to finish restarting. Do not use the radio until the update is complete.", name)
+}
+
+/// What an update that is over says.
+fn ended_words(end: firmware::Ended, name: &str) -> String {
+    match end {
+        firmware::Ended::RestartNeeded => format!("Your radio now has {}. Restart the radio to turn the Wi-Fi update on again.", name),
+        _ => format!("Update complete. Your radio now has {}.", name),
+    }
+}
+
+/// What the Firmware card says of a firmware on its way: the sentence, its color, how far it is, and the button's word
+/// (none: no button).
+fn offer_words(o: &Offering) -> (String, Color32, Option<f32>, &'static str) {
+    match &o.way {
+        _ if o.result.is_some() => {
+            let (good, text) = o.result.as_ref().unwrap();
+            (text.clone(), if *good { ACC_INK } else { RED }, None, "Close")
+        }
+        Offered::Copied(now) => {
+            let (text, bar, stop) = copied_words(&o.name, *now);
+            (text, INK2, bar, if stop { "Stop" } else { "" })
+        }
+        Offered::Served(offer) => {
+            let st = offer.status();
+            let pct = offer.events(0).iter().rev().find_map(|e| match e {
+                radiolink::offer::Event::DownloadProgress(a, sent, size) if *a == o.radio && *size > 0 => Some(*sent as f32 / *size as f32),
+                radiolink::offer::Event::DownloadStarted(a, _) if *a == o.radio => Some(0.0),
+                _ => None,
+            });
+            let ended = offer.events(0).iter().rev().find_map(|e| if let radiolink::offer::Event::Ended(why) = e { Some(why.clone()) } else { None });
+            let stop = if st.running { "Stop" } else { "Close" };
+            if o.stage == Some(firmware::Watched::Lost) {
+                (LOST.to_string(), INK2, None, stop)
+            } else if o.stage == Some(firmware::Watched::Finishing) {
+                (finishing_words(&o.name), INK2, Some(1.0), stop)
+            } else if st.downloaded.contains(&o.radio) {
+                (installing_words(&o.name), INK2, Some(1.0), stop)
+            } else if st.downloading.contains(&o.radio) {
+                (format!("Downloading ({:.0}%).", pct.unwrap_or(0.0) * 100.0), INK2, pct, stop)
+            } else if !st.running {
+                (ended.unwrap_or_else(|| "The offer stopped.".to_string()), RED, None, stop)
+            } else if st.seen.contains(&o.radio) {
+                (format!("The radio sees {}. On the radio: Home > Settings > Advanced > Software Update, then choose it.", o.name), ACC_INK, None, stop)
+            } else {
+                (menu_words(&o.name), INK2, None, stop)
+            }
+        }
+    }
+}
+
+/// What is done with a firmware file found on a radio that no copying of this run belongs to.
+#[derive(Debug, PartialEq)]
+enum LeftFile {
+    /// The version is not the radio's: its install is followed again.
+    Follow(String),
+    /// Nothing more to do with it: it is taken off.
+    TakeOff,
+}
+
+fn left_file(id: &Identity) -> Option<LeftFile> {
+    if id.firmware_file.is_empty() {
+        return None;
+    }
+    Some(match firmware::version_of(&id.firmware_file) {
+        Some(v) if v != id.firmware.trim() => LeftFile::Follow(v),
+        _ => LeftFile::TakeOff,
+    })
 }
 
 /// This PC's address on the network that reaches the radio (no packet is sent: a UDP socket only picks the route).
@@ -323,11 +523,15 @@ enum FwSend {
 struct Toolkit {
     firmware: Arc<Mutex<Fw>>,
     fw_send: Arc<Mutex<FwSend>>,
-    /// The firmware offered to one radio from this PC, shown in the radio's own Software Update menu.
+    /// The firmware on its way to one radio's own Software Update menu.
     offer: Arc<Mutex<Option<Offering>>>,
+    /// The radios a firmware file left from an earlier run was taken off in this run.
+    taken_off: std::collections::HashSet<Ipv4Addr>,
     shared: Arc<Mutex<Shared>>,
     /// What the packages folder holds.
     folder: Arc<Mutex<Folder>>,
+    /// A change in the packages folder waits: a radio works, or a list or a question is open.
+    hold_folder: Arc<AtomicBool>,
     /// The Wi-Fi, Apps and Kernel cards of the radio picked.
     work: Arc<Mutex<Work>>,
     apps: Arc<Mutex<Work>>,
@@ -343,6 +547,11 @@ struct Toolkit {
     select_wait: Option<(Slot, u64)>,
     /// UESR_FAKE_RADIO's `show.` lines (for pictures) have been done once.
     show_hook_done: bool,
+    /// The "Online updates" window, its Stop, and the new Toolkit that has taken this one's place: its version
+    /// and where it is.
+    online: Arc<Mutex<Online>>,
+    stop_online: Arc<AtomicBool>,
+    renewed: Arc<Mutex<Option<(String, PathBuf)>>>,
     /// The "Data Folder" window, while it is open ("Change" in the bottom line; `show.data_folder=yes` of that file).
     data_window: Option<DataWindow>,
     /// A move of the data that window started, as its background thread shares it.
@@ -387,6 +596,40 @@ struct Toolkit {
     logo: egui::TextureHandle,
     photo: egui::TextureHandle,
 }
+
+/// Writes why the Toolkit failed into `Toolkit errors.txt` of the data folder. The newest is at the end; a file that has grown
+/// past 100 KB is begun again.
+fn note_failure(what: &str) {
+    use std::io::Write;
+    let Some(file) = data_dir().map(|d| d.join("Toolkit errors.txt")) else { return };
+    let fresh = std::fs::metadata(&file).map_or(true, |m| m.len() > 100_000);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).write(true).append(!fresh).truncate(fresh).open(&file) {
+        let _ = writeln!(f, "{}  Toolkit {}  {}\r", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), VERSION, what.replace(['\r', '\n'], " "));
+    }
+}
+
+/// Keeps the PC and its screen from going to sleep by themselves while a radio is at work, and lets them again.
+/// Windows: SetThreadExecutionState, which holds for the thread that calls it, so only the window's own thread does. The
+/// screen is held on too: many PCs begin their sleep when
+/// the screen goes off, and on battery Windows ends a request for the system alone 5 minutes after the time set for sleep.
+/// A closed lid, the power button and an empty battery are not held up.
+#[cfg(windows)]
+fn keep_awake(on: bool) {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn SetThreadExecutionState(flags: u32) -> u32;
+    }
+    static HELD: AtomicBool = AtomicBool::new(false);
+    const CONTINUOUS: u32 = 0x8000_0000;
+    const SYSTEM_REQUIRED: u32 = 1;
+    const DISPLAY_REQUIRED: u32 = 2;
+    if HELD.swap(on, Ordering::SeqCst) != on {
+        unsafe { SetThreadExecutionState(if on { CONTINUOUS | SYSTEM_REQUIRED | DISPLAY_REQUIRED } else { CONTINUOUS }) };
+    }
+}
+
+#[cfg(not(windows))]
+fn keep_awake(_on: bool) {}
 
 /// The folder the program's executable is in.
 fn exe_dir() -> Option<PathBuf> {
@@ -463,11 +706,32 @@ fn data_place((base, portable): (PathBuf, bool)) -> Option<PathBuf> {
     Some(chosen.unwrap_or(base))
 }
 
-/// The data folder there would be with portable mode off: where the data goes when the portable checkbox is unticked.
-fn data_dir_not_portable() -> Option<PathBuf> {
+/// The folder used with portable mode off when none is chosen: what the popup of "Turn off portable mode" shows first.
+fn default_not_portable() -> Option<PathBuf> {
     let named = std::env::var_os("UESR_DATA_DIR").filter(|v| !v.is_empty()).map(PathBuf::from);
     let appdata = app_data_dir();
-    data_place(data_rule(named.as_deref(), false, &exe_dir()?, appdata.as_deref())?)
+    data_rule(named.as_deref(), false, &exe_dir()?, appdata.as_deref()).map(|(dir, _)| dir)
+}
+
+/// Turns portable mode off with `new` as the data folder from then on (`wanted` names it, none: it is the default).
+/// When that folder cannot be used, portable mode is on again and `settings.ini` is as it was.
+fn leave_portable(beside: &Path, wanted: Option<&Path>, new: &Path) -> bool {
+    if !set_portable(beside, false) {
+        return false;
+    }
+    let settings = default_data_dir().map(|d| d.join("settings.ini"));
+    let before = settings.as_ref().and_then(|f| std::fs::read(f).ok());
+    if choose_data_dir(wanted) && data_dir().is_some_and(|d| same_folder(&d, new)) {
+        return true;
+    }
+    if let Some(file) = settings {
+        let _ = match before {
+            Some(text) => std::fs::write(&file, text),
+            None => std::fs::remove_file(&file),
+        };
+    }
+    set_portable(beside, true);
+    false
 }
 
 /// The data folder in use: the user's own choice when `settings.ini` in the folder
@@ -610,14 +874,9 @@ fn copy_checked(from: &Path, to: &Path, tick: &mut dyn FnMut(u64)) -> bool {
     ok
 }
 
-/// Moves the data of the folder `old` to the folder `new`, in this order: every
-/// file is copied and its copy checked (`copy_checked`); then `switch` makes the new folder the data folder; only then
-/// the originals are removed, and after them the folders of the old place that are empty. A file whose name is
-/// already in the new folder is not copied: the one there is kept and the old one stays where it is. When a copy
-/// cannot be made or the switch fails, nothing is switched, the copies made here are taken away again and every
-/// original is where it was. No original is removed before its copy is checked, so a move that is cut off loses
-/// nothing. `said` is told what it is on ("Full Backup, 2 of 3.": the files of that folder) and how far along it is.
-fn move_data(old: &Path, new: &Path, switch: &mut dyn FnMut() -> bool, said: &dyn Fn(&str, f32)) -> Moved {
+/// What a move of the data folder `old` takes along: its folders, and its files, each with its place in `MOVED`, its
+/// path in the folder and its size.
+fn data_files(old: &Path) -> (Vec<PathBuf>, Vec<(usize, PathBuf, u64)>) {
     fn walk(old: &Path, rel: &Path, group: usize, dirs: &mut Vec<PathBuf>, files: &mut Vec<(usize, PathBuf, u64)>) {
         let Ok(meta) = old.join(rel).symlink_metadata() else { return };
         if meta.is_file() {
@@ -631,11 +890,23 @@ fn move_data(old: &Path, new: &Path, switch: &mut dyn FnMut() -> bool, said: &dy
             }
         }
     }
-    // what is there, listed before anything is written
     let (mut dirs, mut files) = (Vec::new(), Vec::new());
     for (group, name) in MOVED.iter().enumerate() {
         walk(old, Path::new(name), group, &mut dirs, &mut files);
     }
+    (dirs, files)
+}
+
+/// Moves the data of the folder `old` to the folder `new`, in this order: every
+/// file is copied and its copy checked (`copy_checked`); then `switch` makes the new folder the data folder; only then
+/// the originals are removed, and after them the folders of the old place that are empty. A file whose name is
+/// already in the new folder is not copied: the one there is kept and the old one stays where it is. When a copy
+/// cannot be made or the switch fails, nothing is switched, the copies made here are taken away again and every
+/// original is where it was. No original is removed before its copy is checked, so a move that is cut off loses
+/// nothing. `said` is told what it is on ("Full Backup, 2 of 3.": the files of that folder) and how far along it is.
+fn move_data(old: &Path, new: &Path, switch: &mut dyn FnMut() -> bool, said: &dyn Fn(&str, f32)) -> Moved {
+    // what is there, listed before anything is written
+    let (dirs, files) = data_files(old);
     let total = (files.iter().map(|f| f.2).sum::<u64>() * 2).max(1);
     let in_group = |group: usize| files.iter().filter(|f| f.0 == group).count();
     let (mut made, mut copied, mut done) = (Vec::new(), Vec::new(), 0u64);
@@ -720,8 +991,112 @@ struct MoveState {
 enum Switch {
     /// `settings.ini` names the folder (none: the default); the second is what it named before, for the way back.
     Choose(Option<PathBuf>, Option<PathBuf>),
-    /// `portable.ini` is made or removed.
-    Portable(bool),
+    /// `portable.ini` is made.
+    PortableOn,
+    /// `portable.ini` is removed and `settings.ini` names the folder (none: the default).
+    PortableOff(Option<PathBuf>),
+}
+
+impl Switch {
+    /// Makes `new` the data folder. Returns whether it is, and whether the executable's folder could not be written.
+    fn make(&self, new: &Path) -> (bool, bool) {
+        let Some(beside) = exe_dir() else { return (false, false) };
+        match self {
+            Switch::Choose(wanted, before) => {
+                let taken = choose_data_dir(wanted.as_deref()) && data_dir().is_some_and(|d| same_folder(&d, new));
+                if !taken {
+                    // that folder cannot be used: back to what was in use before
+                    let _ = choose_data_dir(before.as_deref());
+                }
+                (taken, false)
+            }
+            Switch::PortableOn => {
+                let made = set_portable(&beside, true);
+                (made, !made)
+            }
+            Switch::PortableOff(wanted) => {
+                let made = leave_portable(&beside, wanted.as_deref(), new);
+                (made, !made && !can_write(&beside))
+            }
+        }
+    }
+}
+
+/// What is about to be done with the data folder, asked before it is done.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Way {
+    /// "Change data folder" or "Use the default".
+    Folder,
+    PortableOff,
+    PortableOn,
+}
+
+/// The question before the data folder is another one: where the data is and where it
+/// goes, the default folder, and how much is moved (no files: nothing is moved, or the move box is not ticked).
+#[derive(Clone, PartialEq, Debug)]
+struct MoveAsk {
+    way: Way,
+    from: PathBuf,
+    to: PathBuf,
+    default: PathBuf,
+    move_data: bool,
+    files: usize,
+    bytes: u64,
+}
+
+impl MoveAsk {
+    fn new(way: Way, from: PathBuf, to: PathBuf, default: PathBuf, move_data: bool) -> MoveAsk {
+        let files = data_files(&from).1;
+        MoveAsk { way, from, to, default, move_data, files: files.len(), bytes: files.iter().map(|f| f.2).sum() }
+    }
+
+    /// Data is moved: the box is ticked, there is some, and it goes somewhere else.
+    fn moves(&self) -> bool {
+        self.move_data && self.files > 0 && !same_folder(&self.from, &self.to)
+    }
+
+    /// "424 files, 2.58 GB".
+    fn amount(&self) -> String {
+        let size = match self.bytes as f64 {
+            b if b >= 1_073_741_824.0 => format!("{:.2} GB", b / 1_073_741_824.0),
+            b if b >= 1_048_576.0 => format!("{:.0} MB", b / 1_048_576.0),
+            b => format!("{:.0} KB", (b / 1024.0).ceil()),
+        };
+        format!("{} {}, {}", self.files, if self.files == 1 { "file" } else { "files" }, size)
+    }
+
+    /// The small words over the new folder in the two popups of portable mode.
+    fn label(&self) -> &'static str {
+        if self.way == Way::PortableOff && self.to == self.default { "New data folder (default)" } else { "New data folder" }
+    }
+
+    /// The sentences of the two popups of portable mode.
+    fn sentences(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        match self.way {
+            Way::PortableOff if self.to == self.default => out.push("This folder will be used unless you change it.".to_string()),
+            Way::PortableOn => out.push("In portable mode this folder is always next to the program.".to_string()),
+            _ => {}
+        }
+        let turn = if self.way == Way::PortableOn { "on" } else { "off" };
+        out.push(match self.moves() {
+            true => format!("Press OK to turn {} portable mode and move your data here ({}).", turn, self.amount()),
+            false => format!("Press OK to turn {} portable mode.", turn),
+        });
+        if self.files > 0 && !self.move_data && !same_folder(&self.from, &self.to) {
+            out.push(format!("Your data stays in {}.", self.from.display()));
+        }
+        out
+    }
+}
+
+/// What was pressed in the question before a move.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum MoveAnswer {
+    Open,
+    Cancel,
+    Change,
+    Yes,
 }
 
 /// What the "Data Folder" window is drawn from: `in_use` is the data folder in use and `default` the one used when
@@ -739,6 +1114,7 @@ struct DataState<'a> {
     move_data: bool,
     moving: Option<(&'a str, f32)>,
     left: Option<&'a Path>,
+    refused: Option<&'a Path>,
 }
 
 
@@ -756,6 +1132,8 @@ struct DataView {
     moving: Option<(String, f32)>,
     /// After a move that left something: the sentence where the moving line was, until the window is closed.
     left: Option<String>,
+    /// The folder just picked cannot be written to and was not taken.
+    refused: Option<String>,
     /// The three rows are there.
     rows: bool,
     /// "Change data folder" can be pressed.
@@ -791,6 +1169,7 @@ fn data_view(s: &DataState) -> DataView {
         default_line: (chosen && still).then(|| format!("Default: {}", s.default.display())),
         moving: s.moving.map(|(what, part)| (if what.is_empty() { "Moving your data.".to_string() } else { format!("Moving your data. {}", what) }, part.clamp(0.0, 1.0))),
         left: s.left.filter(|_| still).map(|old| format!("Couldn't move everything. What is left is still in {}.", old.display())),
+        refused: s.refused.filter(|_| still).map(|f| format!("{} cannot be written to. Choose another folder.", f.display())),
         rows: still,
         change_enabled: !s.portable && still,
         use_default: chosen,
@@ -805,18 +1184,161 @@ fn data_view(s: &DataState) -> DataView {
     }
 }
 
+/// The "Online updates" window.
+#[derive(Clone, PartialEq, Debug)]
+enum Online {
+    Closed,
+    Checking,
+    Offers(Vec<online::Offer>),
+    Loading { name: String, at: usize, of: usize, part: f32 },
+    /// The downloads are there: the new Toolkit's version, and whether packages came too.
+    Done { toolkit: Option<String>, packages: bool },
+    Said(&'static str),
+}
+
+const NOTHING_NEW: &str = "There are no new updates.";
+const SITE_GONE: &str = "The update site is not available.";
+const NOT_FINISHED: &str = "The download did not finish. Try again.";
+const PACKAGES_NOT_SAVED: &str = "The files cannot be saved in the Packages folder.";
+const TOOLKIT_NOT_SAVED: &str = "The new Toolkit cannot be saved in the program's folder.";
+const NOT_STARTED: &str = "The new version could not be started.";
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum OnlineAsk {
+    Close,
+    Download,
+    Stop,
+    Run,
+}
+
+/// What that window shows: its title, a row per file (name, version, new), a line, how far a download is, and its buttons
+/// from the right, the first one green.
+#[derive(PartialEq, Debug, Default)]
+struct OnlineView {
+    title: &'static str,
+    rows: Vec<(&'static str, String, bool)>,
+    line: Option<String>,
+    part: Option<f32>,
+    buttons: Vec<(&'static str, OnlineAsk)>,
+}
+
+/// `linux`: a newer Toolkit is only told of there, with the page's address.
+fn online_view(state: &Online, linux: bool) -> Option<OnlineView> {
+    let close = vec![("Close", OnlineAsk::Close)];
+    let view = OnlineView { title: "Online updates", ..OnlineView::default() };
+    Some(match state {
+        Online::Closed => return None,
+        Online::Checking => OnlineView { line: Some("Checking for updates.".to_string()), ..view },
+        Online::Offers(list) => {
+            let toolkit = list.iter().find(|o| linux && o.new && o.what == online::What::Toolkit);
+            let more = list.iter().any(|o| o.new && !(linux && o.what == online::What::Toolkit));
+            let name = |what: online::What| match what {
+                online::What::Toolkit => "Toolkit",
+                online::What::Package(Kind::Wifi) => "Wi-Fi update",
+                online::What::Package(Kind::Kernel) => "Kernel",
+                online::What::Package(Kind::Apps) => "Apps",
+            };
+            OnlineView {
+                rows: list.iter().filter(|o| more && !(linux && o.what == online::What::Toolkit)).map(|o| (name(o.what), o.version.clone(), o.new)).collect(),
+                line: toolkit.map(|o| format!("Toolkit {} is available at\n{}", o.version, online::PAGE)),
+                buttons: if more { vec![("Download", OnlineAsk::Download), ("Close", OnlineAsk::Close)] } else { close },
+                ..view
+            }
+        }
+        Online::Loading { name, at, of, part } => OnlineView { line: Some(format!("Downloading {name}, {at} of {of}.")), part: Some(*part), buttons: vec![("Stop", OnlineAsk::Stop)], ..view },
+        Online::Done { toolkit: Some(v), packages } => OnlineView {
+            title: "Run the new version?",
+            line: Some(format!("Toolkit {v} is downloaded.{}", if *packages { " The new packages are in your Packages folder." } else { "" })),
+            buttons: vec![("Run the new version", OnlineAsk::Run), ("Not now", OnlineAsk::Close)],
+            ..view
+        },
+        Online::Done { toolkit: None, .. } => OnlineView { line: Some("The new packages are in your Packages folder.".to_string()), buttons: close, ..view },
+        Online::Said(line) => OnlineView { line: Some(line.to_string()), buttons: close, ..view },
+    })
+}
+
+/// What a finished check opens: the files when one of them is new; else the question about the new Toolkit that is already
+/// in this one's place and was not started; else that there is nothing new.
+fn online_found(mut list: Vec<online::Offer>, renewed: Option<&str>) -> Online {
+    for o in list.iter_mut().filter(|o| o.what == online::What::Toolkit && Some(o.version.as_str()) == renewed) {
+        o.new = false;
+    }
+    if list.iter().any(|o| o.new) {
+        Online::Offers(list)
+    } else if let Some(v) = renewed {
+        Online::Done { toolkit: Some(v.to_string()), packages: false }
+    } else {
+        Online::Said(NOTHING_NEW)
+    }
+}
+
+/// The "Online updates" window; `busy`: a radio is at work, and the new version cannot be started then.
+fn online_modal(ctx: &egui::Context, view: &OnlineView, busy: bool) -> Option<OnlineAsk> {
+    let mut ask = None;
+    let modal = egui::Modal::new(egui::Id::unique("online_updates"))
+        .frame(egui::Frame::NONE.fill(Color32::WHITE).corner_radius(14).inner_margin(egui::Margin::same(24)))
+        .show(ctx, |ui| {
+            ui.set_width(400.0);
+            ui.spacing_mut().item_spacing.y = 4.0;
+            ui.label(RichText::new(view.title).size(18.0).strong().color(INK));
+            ui.add_space(6.0);
+            for (name, version, new) in &view.rows {
+                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::hover());
+                ui.painter().rect_stroke(r, 6.0, Stroke::new(1.0, LINE), egui::StrokeKind::Inside);
+                let (word, bg, ink) = if *new { ("New", WARN_BG, WARN_INK) } else { ("You have it", ACC_BG, ACC_INK) };
+                let mut left = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink2(vec2(12.0, 0.0))).layout(Layout::left_to_right(Align::Center)));
+                left.add(egui::Label::new(RichText::new(*name).size(13.5).color(INK)).selectable(false));
+                let from = egui::Rect::from_min_max(egui::pos2(r.left() + 128.0, r.top()), r.max);
+                let mut middle = ui.new_child(egui::UiBuilder::new().max_rect(from).layout(Layout::left_to_right(Align::Center)));
+                middle.add(egui::Label::new(RichText::new(version).size(13.5).color(INK2)).selectable(false));
+                let wide = ui.painter().layout_no_wrap(word.to_string(), FontId::proportional(12.5), ink).size().x + 20.0;
+                let pill = egui::Rect::from_center_size(egui::pos2(r.right() - 12.0 - wide / 2.0, r.center().y), vec2(wide, 20.0));
+                ui.painter().rect_filled(pill, 10.0, bg);
+                let mut right = ui.new_child(egui::UiBuilder::new().max_rect(pill).layout(Layout::centered_and_justified(egui::Direction::LeftToRight)));
+                right.add(egui::Label::new(RichText::new(word).size(12.5).color(ink)).selectable(false));
+                ui.add_space(2.0);
+            }
+            if let Some(line) = &view.line {
+                ui.add_space(if view.rows.is_empty() { 0.0 } else { 6.0 });
+                ui.add(egui::Label::new(RichText::new(line).size(13.5).color(INK2)).wrap());
+            }
+            if let Some(part) = view.part {
+                ui.add_space(6.0);
+                ui.add(egui::ProgressBar::new(part).desired_height(6.0).fill(ACC));
+            }
+            ui.add_space(14.0);
+            button_row(ui, |ui| {
+                for (n, (words, what)) in view.buttons.iter().enumerate() {
+                    let pressed = ui.add_enabled_ui(!(busy && *what == OnlineAsk::Run), |ui| if n == 0 && *what != OnlineAsk::Stop { main_button(ui, words) } else { plain_button(ui, words) }.clicked()).inner;
+                    if pressed {
+                        ask = Some(*what);
+                    }
+                }
+            });
+        });
+    // Escape or a click beside the window closes it where it has a Close
+    if ask.is_none() && modal.should_close() && view.buttons.iter().any(|(_, w)| *w == OnlineAsk::Close) {
+        ask = Some(OnlineAsk::Close);
+    }
+    ask
+}
+
 /// The "Data Folder" window, open: whether the executable's folder can be written (asked once, when it opens, and
 /// set to no when the portable switch could not be made), and its box "Move the existing data along with the
 /// folder", ticked when the window opens.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct DataWindow {
     writable: bool,
     move_data: bool,
+    /// The question over it, while one is open.
+    question: Option<MoveAsk>,
+    /// The folder just picked, which cannot be written to.
+    refused: Option<PathBuf>,
 }
 
 impl DataWindow {
     fn open() -> DataWindow {
-        DataWindow { writable: exe_dir().is_some_and(|d| can_write(&d)), move_data: true }
+        DataWindow { writable: exe_dir().is_some_and(|d| can_write(&d)), move_data: true, question: None, refused: None }
     }
 }
 
@@ -831,7 +1353,7 @@ enum DataAsk {
     UseDefault,
     /// The box "Move the existing data along with the folder", as it is to be.
     MoveData(bool),
-    /// The portable checkbox, as it is to be.
+    /// Portable mode, as it is to be: the checkbox ticked, or "Turn off portable mode".
     Portable(bool),
 }
 
@@ -909,9 +1431,9 @@ fn firmware_update(id: &Identity, found: &[firmware::Found]) -> bool {
     found.iter().any(|f| f.fits(id) && package::newer(&f.version, &id.firmware))
 }
 
-/// A firmware version by the name the Toolkit gives firmware files: "Community Firmware 9.0.2".
+/// A firmware version by the name the Toolkit gives firmware files: "Community Firmware 9.0.2 r17164".
 fn firmware_name(version: &str) -> String {
-    firmware::Image { file_name: String::new(), machine: String::new(), version: version.to_string(), revisions: Vec::new(), size: 0, kernel_size: 0, root_size: 0, data: Arc::new(Vec::new()) }.name()
+    firmware::name_of(version)
 }
 
 /// An item's name without what stands in brackets after it: "Modified kernel 1.2.3 (2.6.26.8-rt16 hf)" gives
@@ -961,7 +1483,8 @@ fn package_lines(kind: Kind, state: Option<&package::State>, packages: &[Listed]
     note_lines(lines, &needs)
 }
 
-/// The lines of the Firmware card's list: one per firmware file, newest first.
+/// The lines of the Firmware card's list: one per firmware file, newest first, each with its build ("r17164"), since two
+/// files can have the same number.
 fn firmware_lines(id: &Identity, found: &[firmware::Found]) -> Vec<Line> {
     let lines: Vec<Line> = found
         .iter()
@@ -975,7 +1498,7 @@ fn firmware_lines(id: &Identity, found: &[firmware::Found]) -> Vec<Line> {
             path: f.path.clone(),
             item: 0,
             version: f.version.clone(),
-            what: f.version.split_whitespace().next().unwrap_or("").to_string(),
+            what: f.version.trim().to_string(),
         })
         .collect();
     let needs = vec![String::new(); lines.len()];
@@ -1180,7 +1703,7 @@ fn firmware_label(id: &Identity, found: &[firmware::Found]) -> (String, u8) {
     if firmware_update(id, found) {
         ("Update available".to_string(), 2)
     } else {
-        (id.firmware.split_whitespace().next().unwrap_or("").to_string(), 1)
+        (id.firmware.trim().to_string(), 1)
     }
 }
 
@@ -1429,6 +1952,28 @@ fn card_button(ui: &mut egui::Ui, text: &str, main: bool) -> egui::Response {
     ui.add(button.min_size(vec2(CARD_BUTTON, 34.0)).corner_radius(6))
 }
 
+/// The least width of the list's columns (Radio, Hardware version, Address, Wi-Fi update, Firmware, Kernel, Apps, Backup):
+/// "Hardware version" over its column, a long address, the label "Update available" (112 units) in each of the four after
+/// it, and a backup's date such as "28 Nov 20:48" (86). With the refresh arrow they are 1000 units, the least width of the
+/// window; what a wider window has over is shared out by `COLUMN_SHARE`.
+const COLUMN_LEAST: [f32; 8] = [192.0, 104.0, 104.0, 116.0, 116.0, 116.0, 116.0, 92.0];
+const COLUMN_SHARE: [f32; 8] = [0.22, 0.10, 0.12, 0.11, 0.11, 0.11, 0.11, 0.12];
+const REFRESH: f32 = 44.0;
+
+/// The right edges of the list's first seven columns, and of the Backup column, in a list `width` wide.
+fn column_edges(width: f32) -> ([f32; 7], f32) {
+    // (a screen narrower than the least width: every column smaller by the same part)
+    let (small, over) = ((width / 1000.0).min(1.0), (width - 1000.0).max(0.0));
+    let (mut edges, mut x) = ([0.0; 7], 0.0);
+    for i in 0..8 {
+        x += COLUMN_LEAST[i] * small + COLUMN_SHARE[i] * over;
+        if i < 7 {
+            edges[i] = x.round();
+        }
+    }
+    (edges, x.round())
+}
+
 /// The least width of a card's button, and the room `text` takes as one.
 const CARD_BUTTON: f32 = 100.0;
 
@@ -1579,6 +2124,24 @@ fn short_when(when: &str) -> String {
     if time.is_empty() { date } else { format!("{date}, {time}") }
 }
 
+/// The same for the record of changes, always with the date: "Yesterday" is true on that day only.
+fn dated_when(when: &str) -> String {
+    let Ok(day) = chrono::NaiveDate::parse_from_str(when.get(..10).unwrap_or(""), "%Y-%m-%d") else { return when.to_string() };
+    match (when.get(11..13), when.get(13..15)) {
+        (Some(h), Some(m)) => format!("{}, {h}:{m}", day.format("%-d %b %Y")),
+        _ => day.format("%-d %b %Y").to_string(),
+    }
+}
+
+/// The Backup row's sentence: when the last backup was, and how many there are.
+fn backup_words(list: &[radiolink::backup::Summary]) -> String {
+    match list.first() {
+        Some(s) if list.len() > 1 => format!("Last backup {}. {} backups on this PC.", short_when(&s.when), list.len()),
+        Some(s) => format!("Last backup {}.", short_when(&s.when)),
+        None => "No backup yet. A backup takes about 15 minutes.".to_string(),
+    }
+}
+
 /// One part of a backup in the Restore dialog: the row's picture, its name, what the backup holds, and its tick on the
 /// right; `extra` adds under the text. Clicking anywhere on the tile ticks or unticks it.
 fn restore_tile(ui: &mut egui::Ui, icon: usize, name: &str, line: &str, on: &mut bool, extra: impl FnOnce(&mut egui::Ui)) {
@@ -1670,7 +2233,7 @@ fn restore_modal(ctx: &egui::Context, radio: &str, list: &[radiolink::backup::Su
                     let s = &list[d.picked];
                     let probe = Identity { firmware: s.firmware.clone(), kernel_build: s.kernel_build.clone(), ..Identity::default() };
                     let kind = kernel::kind(&probe);
-                    let firmware = s.firmware.split_whitespace().next().unwrap_or("").to_string();
+                    let firmware = s.firmware.trim().to_string();
                     let fw_line = if kind.is_empty() { firmware } else { format!("{} · {} kernel", firmware, kind) };
                     let wifi = wifi::short_version(&s.wifi_package);
                     let set_line = format!("{} · {}", s.name, if wifi.is_empty() { "the radio's own Wi-Fi".to_string() } else { format!("Wi-Fi update {}", wifi) });
@@ -1843,10 +2406,92 @@ fn tick_box(ui: &mut egui::Ui, enabled: bool, on: &mut bool, words: &str) -> boo
 /// The three folders of the data folder as the "Data Folder" window lists them: the folder's name and what it holds.
 const DATA_ROWS: [(&str, &str); 3] = [("Packages", "The package files you download"), ("Full Backup", "Backups of your radios"), ("Changes", "What each install replaced")];
 
+/// The buttons at the foot of a window, from the right: a row of its own height. (A layout with none takes the height
+/// the window had before, and a window that has become smaller keeps a gap.)
+fn button_row(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    ui.allocate_ui_with_layout(vec2(ui.available_width(), 34.0), Layout::right_to_left(Align::Center), add);
+}
+
+/// A path in its grey box, `width` wide.
+fn path_box(ui: &mut egui::Ui, path: &str, width: f32) {
+    egui::Frame::NONE.fill(PAGE).stroke(Stroke::new(1.0, LINE)).corner_radius(6).inner_margin(egui::Margin::symmetric(11, 8)).show(ui, |ui| {
+        ui.set_width(width - 24.0);
+        ui.add(egui::Label::new(RichText::new(path).size(14.0).color(INK)).wrap());
+    });
+}
+
+/// The question over the "Data Folder" window: "Move your
+/// data?" for a change of the folder, with Cancel as the main button; "Change data folder" when portable mode is
+/// turned off (with "Change" beside the folder) or on.
+fn move_modal(ctx: &egui::Context, ask: &MoveAsk) -> MoveAnswer {
+    let mut answer = MoveAnswer::Open;
+    let modal = egui::Modal::new(egui::Id::unique("move_question"))
+        .frame(egui::Frame::NONE.fill(Color32::WHITE).corner_radius(14).inner_margin(egui::Margin::same(24)))
+        .show(ctx, |ui| {
+            ui.set_width(462.0);
+            ui.spacing_mut().item_spacing.y = 4.0;
+            let whole = ui.available_width();
+            let (from, to) = (ask.from.display().to_string(), ask.to.display().to_string());
+            if ask.way == Way::Folder {
+                ui.label(RichText::new("Move your data?").size(18.0).strong().color(INK));
+                ui.add_space(6.0);
+                ui.label(RichText::new("From").size(12.5).color(INK3));
+                path_box(ui, &from, whole);
+                ui.add_space(6.0);
+                ui.label(RichText::new("To").size(12.5).color(INK3));
+                path_box(ui, &to, whole);
+                ui.add_space(6.0);
+                ui.label(RichText::new(ask.amount()).size(13.5).color(INK2));
+                ui.add_space(14.0);
+                button_row(ui, |ui| {
+                    if main_button(ui, "Cancel").clicked() {
+                        answer = MoveAnswer::Cancel;
+                    }
+                    if plain_button(ui, "Move").clicked() {
+                        answer = MoveAnswer::Yes;
+                    }
+                });
+                return;
+            }
+            ui.label(RichText::new("Change data folder").size(18.0).strong().color(INK));
+            ui.add_space(6.0);
+            ui.label(RichText::new(ask.label()).size(12.5).color(INK3));
+            if ask.way == Way::PortableOff {
+                ui.horizontal(|ui| {
+                    path_box(ui, &to, whole - 96.0 - ui.spacing().item_spacing.x);
+                    if plain_button(ui, "Change").clicked() {
+                        answer = MoveAnswer::Change;
+                    }
+                });
+            } else {
+                path_box(ui, &to, whole);
+            }
+            ui.add_space(8.0);
+            for line in ask.sentences() {
+                ui.add(egui::Label::new(RichText::new(line).size(13.5).color(INK2)).wrap());
+            }
+            ui.add_space(14.0);
+            button_row(ui, |ui| {
+                if main_button(ui, "OK").clicked() {
+                    answer = MoveAnswer::Yes;
+                }
+                if plain_button(ui, "Cancel").clicked() {
+                    answer = MoveAnswer::Cancel;
+                }
+            });
+        });
+    if answer == MoveAnswer::Open && modal.should_close() {
+        answer = MoveAnswer::Cancel;
+    }
+    answer
+}
+
 /// The "Data Folder" window: the data
 /// folder in use, its three folders each with "Open", the button that changes it, the way back to the default, and
-/// the portable checkbox. Returns what was asked for in this frame.
-fn data_folder_modal(ctx: &egui::Context, view: &DataView) -> DataAsk {
+/// the portable checkbox; in portable mode a green line that says so, and "Turn off
+/// portable mode" in place of the button and the checkbox. Returns what was asked for in this frame.
+/// `turning_on`: the question of turning portable mode on is open, and the checkbox shows its tick until Cancel.
+fn data_folder_modal(ctx: &egui::Context, view: &DataView, turning_on: bool) -> DataAsk {
     let mut ask = DataAsk::Nothing;
     let edge = Stroke::new(1.0, Color32::from_rgb(180, 178, 169));
     let modal = egui::Modal::new(egui::Id::unique("data_folder"))
@@ -1856,6 +2501,14 @@ fn data_folder_modal(ctx: &egui::Context, view: &DataView) -> DataAsk {
             ui.spacing_mut().item_spacing.y = 4.0;
             ui.label(RichText::new("Data Folder").size(18.0).strong().color(INK));
             ui.add_space(6.0);
+            if view.portable {
+                egui::Frame::NONE.fill(ACC_BG).stroke(Stroke::new(1.0, ACC_LINE)).corner_radius(6).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(RichText::new("Portable mode is on.").size(14.0).strong().color(ACC_INK));
+                    ui.add(egui::Label::new(RichText::new("Packages and backups are kept in the Data folder next to the program.").size(14.0).color(ACC_INK)).wrap());
+                });
+                ui.add_space(8.0);
+            }
             ui.label(RichText::new(view.label).size(12.5).color(INK3));
             egui::Frame::NONE.fill(PAGE).stroke(Stroke::new(1.0, LINE)).corner_radius(6).inner_margin(egui::Margin::symmetric(11, 8)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -1872,6 +2525,10 @@ fn data_folder_modal(ctx: &egui::Context, view: &DataView) -> DataAsk {
             }
             if let Some(line) = &view.left {
                 ui.add(egui::Label::new(RichText::new(line).size(13.5).color(INK2)).wrap());
+                ui.add_space(6.0);
+            }
+            if let Some(line) = &view.refused {
+                ui.add(egui::Label::new(RichText::new(line).size(13.5).color(RED)).wrap());
                 ui.add_space(6.0);
             }
             if view.rows {
@@ -1895,6 +2552,14 @@ fn data_folder_modal(ctx: &egui::Context, view: &DataView) -> DataAsk {
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
+                if view.portable {
+                    let ink = if view.portable_enabled { INK } else { INK3 };
+                    let off = egui::Button::new(RichText::new("Turn off portable mode").color(ink)).fill(Color32::WHITE).stroke(edge).min_size(vec2(96.0, 34.0)).corner_radius(6);
+                    if ui.add_enabled(view.portable_enabled, off).clicked() {
+                        ask = DataAsk::Portable(false);
+                    }
+                    return;
+                }
                 let ink = if view.change_enabled { INK } else { INK3 };
                 let change = egui::Button::new(RichText::new("Change data folder").color(ink)).fill(Color32::WHITE).stroke(edge).min_size(vec2(96.0, 34.0)).corner_radius(6);
                 if ui.add_enabled(view.change_enabled, change).clicked() {
@@ -1913,22 +2578,26 @@ fn data_folder_modal(ctx: &egui::Context, view: &DataView) -> DataAsk {
             if tick_box(ui, view.move_enabled, &mut along, "Move the existing data along with the folder") {
                 ask = DataAsk::MoveData(along);
             }
-            ui.add_space(4.0);
-            let mut ticked = view.portable;
-            if tick_box(ui, view.portable_enabled, &mut ticked, "Run in portable mode from the executable's folder.") {
-                ask = DataAsk::Portable(ticked);
+            if !view.portable {
+                ui.add_space(4.0);
+                let mut ticked = turning_on;
+                if tick_box(ui, view.portable_enabled, &mut ticked, "Run in portable mode from the executable's folder.") {
+                    ask = DataAsk::Portable(true);
+                }
             }
-            ui.horizontal(|ui| {
-                ui.add_space(ui.spacing().icon_width + ui.spacing().icon_spacing);
-                ui.vertical(|ui| {
-                    ui.add(egui::Label::new(RichText::new(&view.located).size(12.5).color(INK3)).wrap());
-                    if let Some(words) = view.read_only {
-                        ui.add(egui::Label::new(RichText::new(words).size(12.5).color(INK3)).wrap());
-                    }
+            let small: Vec<&str> = (!view.portable).then_some(view.located.as_str()).into_iter().chain(view.read_only).collect();
+            if !small.is_empty() {
+                ui.horizontal(|ui| {
+                    ui.add_space(ui.spacing().icon_width + ui.spacing().icon_spacing);
+                    ui.vertical(|ui| {
+                        for words in small {
+                            ui.add(egui::Label::new(RichText::new(words).size(12.5).color(INK3)).wrap());
+                        }
+                    });
                 });
-            });
+            }
             ui.add_space(12.0);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            button_row(ui, |ui| {
                 if view.close_enabled {
                     if main_button(ui, "Close").clicked() {
                         ask = DataAsk::Close;
@@ -1942,6 +2611,49 @@ fn data_folder_modal(ctx: &egui::Context, view: &DataView) -> DataAsk {
         ask = DataAsk::Close;
     }
     ask
+}
+
+/// The gap under a card.
+const CARD_GAP: f32 = 10.0;
+/// The room at the left of the cards for their numbers, and the radius of a number's circle.
+const STEP_ROOM: f32 = 42.0;
+const STEP_RADIUS: f32 = 14.0;
+
+/// The numbers at the left of the cards: a circle beside the middle of each card, and an arrow from each to the next.
+#[derive(Default)]
+struct Steps {
+    circles: Vec<egui::Pos2>,
+}
+
+impl Steps {
+    /// Adds the next card, moved to the right of the numbers.
+    fn card(&mut self, ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+        let all = ui.available_rect_before_wrap();
+        let place = egui::Rect::from_min_max(egui::pos2(all.left() + STEP_ROOM, all.top()), all.max);
+        let card = ui.scope_builder(egui::UiBuilder::new().max_rect(place), add).response.rect;
+        self.circles.push(egui::pos2(all.left() + STEP_RADIUS + 1.0, (card.top() + card.bottom() - CARD_GAP) / 2.0));
+    }
+
+    /// Draws the numbers and the arrows, once the cards' heights are known.
+    fn draw(&self, ui: &mut egui::Ui) {
+        for pair in self.circles.windows(2) {
+            let (from, tip) = arrow(pair[0], pair[1]);
+            ui.painter().line_segment([from, egui::pos2(tip.x, tip.y - 7.0)], Stroke::new(2.0, ACC));
+            let head = vec![egui::pos2(tip.x - 6.0, tip.y - 9.0), egui::pos2(tip.x + 6.0, tip.y - 9.0), tip];
+            ui.painter().add(egui::Shape::convex_polygon(head, ACC, Stroke::NONE));
+        }
+        for (i, at) in self.circles.iter().enumerate() {
+            ui.painter().circle_filled(*at, STEP_RADIUS, ACC);
+            // a label of its own, so that a screen reader reads the number too
+            let mut over = ui.new_child(egui::UiBuilder::new().max_rect(egui::Rect::from_center_size(*at, vec2(2.0 * STEP_RADIUS, 2.0 * STEP_RADIUS))).layout(Layout::centered_and_justified(egui::Direction::TopDown)));
+            over.add(egui::Label::new(RichText::new((i + 1).to_string()).size(14.0).strong().color(Color32::WHITE)).selectable(false));
+        }
+    }
+}
+
+/// Where the arrow between two circles begins, and where its point is: a little off both.
+fn arrow(from: egui::Pos2, to: egui::Pos2) -> (egui::Pos2, egui::Pos2) {
+    (egui::pos2(from.x, from.y + STEP_RADIUS + 3.0), egui::pos2(to.x, to.y - STEP_RADIUS - 3.0))
 }
 
 /// The rows' pictures: Wi-Fi, Firmware, Apps, Kernel and Backup,
@@ -2004,7 +2716,7 @@ fn item(ui: &mut egui::Ui, open: bool, letter: &str, title: &str, text: &str, co
                 ui.with_layout(Layout::right_to_left(Align::Center), right);
             });
         });
-    ui.add_space(10.0);
+    ui.add_space(CARD_GAP);
 }
 
 impl Toolkit {
@@ -2013,20 +2725,35 @@ impl Toolkit {
         visuals.panel_fill = PAGE;
         visuals.override_text_color = Some(INK);
         cc.egui_ctx.set_visuals(visuals);
+        let t = Toolkit::with(&cc.egui_ctx);
+        t.start_search();
+        if fake_radio_file().is_none() {
+            let (shared, restarts, ctx) = (t.shared.clone(), t.restarts.clone(), t.ctx.clone());
+            std::thread::spawn(move || Self::watch_radios(shared, restarts, ctx));
+        }
+        let (shared, folder, hold, ctx) = (t.shared.clone(), t.folder.clone(), t.hold_folder.clone(), t.ctx.clone());
+        std::thread::spawn(move || Self::watch_folder(shared, folder, hold, ctx));
+        t
+    }
+
+    /// The Toolkit's state with nothing begun: no search and no window.
+    fn with(ctx: &egui::Context) -> Self {
         // the rows' pictures
         let _ = ICONS.set([
-            texture(&cc.egui_ctx, "icon_wifi", include_bytes!("../../assets/icon_wifi.png"), false),
-            texture(&cc.egui_ctx, "icon_firmware", include_bytes!("../../assets/icon_firmware.png"), false),
-            texture(&cc.egui_ctx, "icon_apps", include_bytes!("../../assets/icon_apps.png"), false),
-            texture(&cc.egui_ctx, "icon_kernel", include_bytes!("../../assets/icon_kernel.png"), false),
-            texture(&cc.egui_ctx, "icon_backup", include_bytes!("../../assets/icon_backup.png"), false),
+            texture(ctx, "icon_wifi", include_bytes!("../../assets/icon_wifi.png"), false),
+            texture(ctx, "icon_firmware", include_bytes!("../../assets/icon_firmware.png"), false),
+            texture(ctx, "icon_apps", include_bytes!("../../assets/icon_apps.png"), false),
+            texture(ctx, "icon_kernel", include_bytes!("../../assets/icon_kernel.png"), false),
+            texture(ctx, "icon_backup", include_bytes!("../../assets/icon_backup.png"), false),
         ]);
-        let t = Toolkit {
+        Toolkit {
             firmware: Arc::new(Mutex::new(Fw::None)),
             fw_send: Arc::new(Mutex::new(FwSend::Idle)),
             offer: Arc::new(Mutex::new(None)),
+            taken_off: Default::default(),
             shared: Arc::new(Mutex::new(Shared::default())),
             folder: Arc::new(Mutex::new(Folder::default())),
+            hold_folder: Arc::new(AtomicBool::new(false)),
             work: Arc::new(Mutex::new(Work::Idle)),
             apps: Arc::new(Mutex::new(Work::Idle)),
             kernel: Arc::new(Mutex::new(Work::Idle)),
@@ -2036,6 +2763,9 @@ impl Toolkit {
             select: None,
             select_wait: None,
             show_hook_done: false,
+            online: Arc::new(Mutex::new(Online::Closed)),
+            stop_online: Arc::new(AtomicBool::new(false)),
+            renewed: Arc::new(Mutex::new(None)),
             data_window: None,
             data_move: Arc::new(Mutex::new(MoveState::default())),
             renaming: None,
@@ -2060,16 +2790,10 @@ impl Toolkit {
             restart_ask: None,
             restarts: Arc::new(Mutex::new(HashMap::new())),
             refreshing: Arc::new(Mutex::new(Vec::new())),
-            ctx: cc.egui_ctx.clone(),
-            logo: texture(&cc.egui_ctx, "logo", include_bytes!("../../assets/lyrion_logo.png"), false),
-            photo: texture(&cc.egui_ctx, "radio", include_bytes!("../../assets/ue_smart_radio_photo.png"), true),
-        };
-        t.start_search();
-        if fake_radio_file().is_none() {
-            let (shared, restarts, ctx) = (t.shared.clone(), t.restarts.clone(), t.ctx.clone());
-            std::thread::spawn(move || Self::watch_radios(shared, restarts, ctx));
+            ctx: ctx.clone(),
+            logo: texture(ctx, "logo", include_bytes!("../../assets/lyrion_logo.png"), false),
+            photo: texture(ctx, "radio", include_bytes!("../../assets/ue_smart_radio_photo.png"), true),
         }
-        t
     }
 
     /// Names a radio to the watcher: an action ended on it before it was back.
@@ -2304,18 +3028,64 @@ impl Toolkit {
         });
     }
 
+    /// Looks at the packages folder every two seconds for as long as the Toolkit runs, in a thread of its own,
+    /// and takes up a change (`FolderLooks`). A search lists the folder itself.
+    fn watch_folder(shared: Arc<Mutex<Shared>>, folder: Arc<Mutex<Folder>>, hold: Arc<AtomicBool>, ctx: egui::Context) {
+        let mut looks = FolderLooks::default();
+        loop {
+            std::thread::sleep(Duration::from_secs(2));
+            let Some(dir) = data_dir().map(|d| d.join("Packages")) else { continue };
+            let listed = {
+                let f = folder.lock().unwrap();
+                if f.listing == 0 {
+                    continue;
+                }
+                f.stamp.clone()
+            };
+            let held = hold.load(Ordering::SeqCst) || shared.lock().unwrap().searching;
+            let readable = |names: &[&str]| names.iter().all(|n| std::fs::File::open(dir.join(n)).is_ok());
+            if looks.look(&listed, folder_stamp(&dir), held, readable) {
+                looks = FolderLooks::default();
+                Self::take_up_folder(&shared, &folder, &ctx, None);
+            }
+        }
+    }
+
+    /// Lists a changed packages folder and, when that brought a package that judges a radio in another way (its state
+    /// script), reads the radios again, each in a thread of its own and with its line as it is until the reading is in; a
+    /// radio at work, and `but`, which the caller reads, are left out. A radio that does not answer is read when it is back.
+    fn take_up_folder(shared: &Arc<Mutex<Shared>>, folder: &Arc<Mutex<Folder>>, ctx: &egui::Context, but: Option<Ipv4Addr>) {
+        let before = state_scripts(&folder.lock().unwrap().packages);
+        Self::list_folder(folder, ctx);
+        if state_scripts(&folder.lock().unwrap().packages) == before || fake_radio_file().is_some() {
+            return;
+        }
+        let again: Vec<(Ipv4Addr, String)> = {
+            let s = shared.lock().unwrap();
+            s.rows.iter().filter(|r| read_again(r, &s.working, but)).map(|r| (r.radio.address, r.password.clone())).collect()
+        };
+        for (address, password) in again {
+            let (shared, ctx) = (shared.clone(), ctx.clone());
+            std::thread::spawn(move || {
+                if !Self::read_quietly(&shared, address, &password) {
+                    Self::await_radio(&shared, address);
+                }
+                ctx.request_repaint();
+            });
+        }
+    }
+
     /// Asked when a card's "Select package" list is to open: whether the packages folder still holds what was
     /// listed. When it does not (a file was put there or taken away while the Toolkit runs), the folder is listed
     /// again in the background, as at a search, and the answer is false: the list opens when that listing is in
-    /// (`select_wait`, in `rows_of`). A folder that has not changed is not listed again, so the packages selected in
-    /// the other cards stay, and the firmware files are never read in the window's own thread.
+    /// (`select_wait`, in `rows_of`). The firmware files are never read in the window's own thread.
     fn folder_as_listed(&mut self) -> bool {
         let now = data_dir().map(|d| folder_stamp(&d.join("Packages"))).unwrap_or_default();
         if self.folder.lock().unwrap().stamp == now {
             return true;
         }
-        let (folder, ctx) = (self.folder.clone(), self.ctx.clone());
-        std::thread::spawn(move || Self::list_folder(&folder, &ctx));
+        let (shared, folder, ctx) = (self.shared.clone(), self.folder.clone(), self.ctx.clone());
+        std::thread::spawn(move || Self::take_up_folder(&shared, &folder, &ctx, None));
         false
     }
 
@@ -2339,7 +3109,7 @@ impl Toolkit {
 
     /// The "Data Folder" window, while it is open, and what is asked for in it.
     fn data_folder_window(&mut self, ctx: &egui::Context) {
-        let Some(mut window) = self.data_window else { return };
+        let Some(mut window) = self.data_window.clone() else { return };
         let (Some(beside), Some(default), Some(in_use)) = (exe_dir(), default_data_dir(), data_dir()) else {
             self.data_window = None;
             return;
@@ -2355,7 +3125,7 @@ impl Toolkit {
             self.backup_list = None;
             if state.unwritable {
                 window.writable = false;
-                self.data_window = Some(window);
+                self.data_window = Some(window.clone());
             }
         }
         let mut view = data_view(&DataState {
@@ -2367,12 +3137,32 @@ impl Toolkit {
             move_data: window.move_data,
             moving: state.running.then_some((state.what.as_str(), state.part)),
             left: state.left.as_deref(),
+            refused: window.refused.as_deref(),
         });
         // (a folder a test names wins over portable mode; the checkbox still says whether the file is there)
         view.portable = beside.join("portable.ini").is_file();
         // the folder that was in use, for the way back when a chosen folder cannot be used
         let before = (in_use != default).then(|| in_use.clone());
-        match data_folder_modal(ctx, &view) {
+        let turning_on = window.question.as_ref().is_some_and(|q| q.way == Way::PortableOn);
+        let asked = data_folder_modal(ctx, &view, turning_on);
+        if let Some(question) = window.question.take() {
+            // the question is over the window: only its own answer counts
+            match move_modal(ctx, &question) {
+                MoveAnswer::Open => {}
+                MoveAnswer::Cancel => self.data_window = Some(window),
+                MoveAnswer::Change => {
+                    if let Some(to) = pick_folder("Data Folder", Some(&beside)) {
+                        self.data_window = Some(if can_write(&to) { DataWindow { question: Some(MoveAsk { to, ..question }), refused: None, ..window } } else { DataWindow { refused: Some(to), ..window } });
+                    }
+                }
+                MoveAnswer::Yes => {
+                    self.data_window = Some(window);
+                    self.take_folder(question, before);
+                }
+            }
+            return;
+        }
+        match asked {
             DataAsk::Nothing => {}
             DataAsk::Close => {
                 self.data_window = None;
@@ -2382,40 +3172,53 @@ impl Toolkit {
                 open_folder(&in_use.join(name));
             }
             DataAsk::MoveData(on) => self.data_window = Some(DataWindow { move_data: on, ..window }),
-            DataAsk::Change => {
+            DataAsk::Change | DataAsk::UseDefault => {
                 // the Windows window opens in the folder the program is in
-                if let Some(folder) = pick_folder("Data Folder", Some(&beside)) {
-                    // the default folder chosen is the default
-                    let wanted = (folder != default).then(|| folder.clone());
-                    if window.move_data && !same_folder(&in_use, &folder) {
-                        self.start_move(in_use, folder, Switch::Choose(wanted, before));
+                let folder = if asked == DataAsk::Change { pick_folder("Data Folder", Some(&beside)) } else { Some(default.clone()) };
+                // a folder that cannot be written to is refused: the next backup would fail there
+                let refused = asked == DataAsk::Change && folder.as_ref().is_some_and(|f| !can_write(f));
+                window.refused = folder.clone().filter(|_| refused);
+                self.data_window = Some(window.clone());
+                if let Some(folder) = folder.filter(|_| !refused) {
+                    let question = MoveAsk::new(Way::Folder, in_use, folder, default, window.move_data);
+                    // asked before any move; with nothing to move there is nothing to ask
+                    if question.moves() {
+                        self.data_window = Some(DataWindow { question: Some(question), ..window });
                     } else {
-                        if !(choose_data_dir(wanted.as_deref()) && data_dir().as_deref() == Some(folder.as_path())) {
-                            // that folder cannot be used: back to what was in use before
-                            let _ = choose_data_dir(before.as_deref());
-                        }
-                        self.data_folder_changed();
+                        self.take_folder(question, before);
                     }
                 }
             }
-            DataAsk::UseDefault => {
-                if window.move_data {
-                    self.start_move(in_use, default, Switch::Choose(None, before));
-                } else {
-                    let _ = choose_data_dir(None);
-                    self.data_folder_changed();
-                }
-            }
             DataAsk::Portable(on) => {
-                // where the data is from then on: `Data` beside the executable, or what was in use before portable mode
-                let new = if on { Some(beside.join("Data")) } else { data_dir_not_portable() };
-                match new.filter(|new| window.move_data && !same_folder(&in_use, new)) {
-                    Some(new) => self.start_move(in_use, new, Switch::Portable(on)),
-                    None if set_portable(&beside, on) => self.data_folder_changed(),
-                    None => self.data_window = Some(DataWindow { writable: false, ..window }),
+                // always asked: `Data` beside the executable, or the default folder unless another is picked there
+                let to = if on { Some(beside.join("Data")) } else { default_not_portable() };
+                if let Some(to) = to {
+                    let way = if on { Way::PortableOn } else { Way::PortableOff };
+                    self.data_window = Some(DataWindow { question: Some(MoveAsk::new(way, in_use, to.clone(), to, window.move_data)), ..window });
                 }
             }
         }
+    }
+
+    /// Does what the question asked: the data is moved and the folder switched, or the folder switched alone.
+    /// `before` is the chosen folder that was in use, for the way back.
+    fn take_folder(&mut self, q: MoveAsk, before: Option<PathBuf>) {
+        // the default folder chosen is the default
+        let wanted = (q.to != q.default).then(|| q.to.clone());
+        let switch = match q.way {
+            Way::Folder => Switch::Choose(wanted, before),
+            Way::PortableOn => Switch::PortableOn,
+            Way::PortableOff => Switch::PortableOff(wanted),
+        };
+        if q.moves() {
+            self.start_move(q.from, q.to, switch);
+            return;
+        }
+        let (_, unwritable) = switch.make(&q.to);
+        if let Some(window) = self.data_window.as_mut().filter(|_| unwritable) {
+            window.writable = false;
+        }
+        self.data_folder_changed();
     }
 
     /// Starts the move of the data from the folder `old` to the folder `new` in a thread of its own; `switch` is how
@@ -2437,20 +3240,10 @@ impl Toolkit {
             let moved = move_data(
                 &old,
                 &new,
-                &mut || match &switch {
-                    Switch::Choose(wanted, before) => {
-                        let taken = choose_data_dir(wanted.as_deref()) && data_dir().is_some_and(|d| same_folder(&d, &new));
-                        if !taken {
-                            // that folder cannot be used: back to what was in use before
-                            let _ = choose_data_dir(before.as_deref());
-                        }
-                        taken
-                    }
-                    Switch::Portable(on) => {
-                        let made = exe_dir().is_some_and(|beside| set_portable(&beside, *on));
-                        unwritable = !made;
-                        made
-                    }
+                &mut || {
+                    let (made, no_write) = switch.make(&new);
+                    unwritable = no_write;
+                    made
                 },
                 &said,
             );
@@ -2614,6 +3407,98 @@ impl Toolkit {
         });
     }
 
+    /// "Check for online updates" was pressed: the site is asked once, in a thread of its own.
+    fn start_online_check(&self) {
+        let (online, renewed, ctx) = (self.online.clone(), self.renewed.clone(), self.ctx.clone());
+        *online.lock().unwrap() = Online::Checking;
+        let have: Vec<(Kind, String)> = self.folder.lock().unwrap().packages.iter().filter(|p| valid(p)).map(|p| (p.description.kind, p.description.version.clone())).collect();
+        std::thread::spawn(move || {
+            let found = match online::check(&have, VERSION) {
+                Ok(list) => online_found(list, renewed.lock().unwrap().as_ref().map(|(v, _)| v.as_str())),
+                Err(_) => Online::Said(SITE_GONE),
+            };
+            *online.lock().unwrap() = found;
+            ctx.request_repaint();
+        });
+    }
+
+    /// "Download": what is new comes into the Packages folder, which is watched, so the cards show it by themselves; then,
+    /// on Windows, the new Toolkit into this one's place.
+    fn start_online_download(&self, list: Vec<online::Offer>) {
+        let (online, renewed, stop, ctx) = (self.online.clone(), self.renewed.clone(), self.stop_online.clone(), self.ctx.clone());
+        stop.store(false, Ordering::SeqCst);
+        let is_toolkit = |o: &online::Offer| o.what == online::What::Toolkit;
+        let mut todo: Vec<online::Offer> = list.into_iter().filter(|o| o.new && (cfg!(windows) || !is_toolkit(o))).collect();
+        // the packages first: they are of use also when the program's folder cannot be written to
+        todo.sort_by_key(is_toolkit);
+        std::thread::spawn(move || {
+            let of = todo.len();
+            let mut packages = false;
+            let mut end = None;
+            for (n, o) in todo.iter().enumerate() {
+                let show = |part: f32| {
+                    *online.lock().unwrap() = Online::Loading { name: o.name.clone(), at: n + 1, of, part };
+                    ctx.request_repaint();
+                };
+                show(0.0);
+                let mut shown = Instant::now();
+                let mut said = |part: f32| {
+                    if shown.elapsed() > Duration::from_millis(100) {
+                        shown = Instant::now();
+                        show(part);
+                    }
+                };
+                let got = if is_toolkit(o) {
+                    std::env::current_exe().map_err(|_| online::Miss::NotSaved).and_then(|exe| online::renew(o, &exe, VERSION, &stop, &mut said)).map(|to| {
+                        *renewed.lock().unwrap() = Some((o.version.clone(), to));
+                    })
+                } else {
+                    data_dir().ok_or(online::Miss::NotSaved).and_then(|d| online::fetch(o, &d.join("Packages"), &stop, &mut said)).map(|_| packages = true)
+                };
+                if let Err(why) = got {
+                    end = Some(match why {
+                        online::Miss::Stopped => Online::Closed,
+                        online::Miss::NotSaved => Online::Said(if is_toolkit(o) { TOOLKIT_NOT_SAVED } else { PACKAGES_NOT_SAVED }),
+                        online::Miss::Gone | online::Miss::Broken => Online::Said(NOT_FINISHED),
+                    });
+                    break;
+                }
+            }
+            let toolkit = todo.iter().find(|o| is_toolkit(o)).map(|o| o.version.clone());
+            *online.lock().unwrap() = end.unwrap_or(Online::Done { toolkit, packages });
+            ctx.request_repaint();
+        });
+    }
+
+    /// The "Online updates" window, while it is open, and what is asked for in it.
+    fn online_window(&mut self, ctx: &egui::Context, busy: bool) {
+        let state = self.online.lock().unwrap().clone();
+        let Some(view) = online_view(&state, !cfg!(windows)) else { return };
+        match online_modal(ctx, &view, busy) {
+            None => {}
+            Some(OnlineAsk::Close) => *self.online.lock().unwrap() = Online::Closed,
+            Some(OnlineAsk::Stop) => self.stop_online.store(true, Ordering::SeqCst),
+            Some(OnlineAsk::Download) => {
+                if let Online::Offers(list) = &state {
+                    self.start_online_download(list.clone());
+                }
+            }
+            Some(OnlineAsk::Run) => {
+                let to = self.renewed.lock().unwrap().as_ref().map(|(_, p)| p.clone());
+                let started = to.is_some_and(|p| std::process::Command::new(&p).current_dir(p.parent().unwrap_or(Path::new("."))).spawn().is_ok());
+                if started {
+                    self.close_anyway = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                } else {
+                    *self.online.lock().unwrap() = Online::Said(NOT_STARTED);
+                }
+            }
+        }
+        if matches!(state, Online::Checking | Online::Loading { .. }) {
+            ctx.request_repaint_after(Duration::from_millis(200));
+        }
+    }
+
     fn header(&mut self, ui: &mut egui::Ui, searching: bool) {
         egui::Frame::NONE.fill(HEAD).inner_margin(egui::Margin::symmetric(18, 12)).show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -2628,6 +3513,9 @@ impl Toolkit {
                     }
                     if head_button(ui, if searching { "  Searching...  " } else { "  Search again  " }, !searching).clicked() {
                         self.start_search();
+                    }
+                    if head_button(ui, "  Check for online updates  ", true).clicked() {
+                        self.start_online_check();
                     }
                 });
             });
@@ -2715,9 +3603,9 @@ impl Toolkit {
         // room for "Update available"
         // each label stands in the middle of its column with the
         // value in the middle under it, and a thin line runs between the columns through the labels and the rows.
-        // The radio's name stays at the left; the refresh arrow keeps the last 60 units, without a label or a line.
-        let edges = [0.19, 0.30, 0.41, 0.50, 0.63, 0.76, 0.88].map(|part| (width * part).round());
-        let middle = |i: usize| (edges[i - 1] + if i < 7 { edges[i] } else { width - 60.0 }) / 2.0;
+        // The radio's name stays at the left; the refresh arrow has the last units, without a label or a line.
+        let (edges, end) = column_edges(width);
+        let middle = |i: usize| (edges[i - 1] + if i < 7 { edges[i] } else { end }) / 2.0;
         // the Radio column's left edge, then the middle of each column after it
         let cols = [18.0, middle(1), middle(2), middle(3), middle(4), middle(5), middle(6), middle(7)];
         // `from`: the first line drawn (1 leaves out the one after the name, where a name being typed has its box)
@@ -2728,7 +3616,7 @@ impl Toolkit {
         };
         let (r, _) = ui.allocate_exact_size(vec2(width, 32.0), Sense::hover());
         ui.painter().rect_filled(r, 0.0, BAND);
-        for (i, name) in ["Radio", "Hardware version", "Address", "Firmware", "Kernel", "Wi-Fi update", "Apps", "Backup"].into_iter().enumerate() {
+        for (i, name) in ["Radio", "Hardware version", "Address", "Wi-Fi update", "Firmware", "Kernel", "Apps", "Backup"].into_iter().enumerate() {
             let side = if i == 0 { Align2::LEFT_CENTER } else { Align2::CENTER_CENTER };
             ui.painter().text(egui::pos2(r.left() + cols[i], r.center().y), side, name, FontId::proportional(12.5), INK);
         }
@@ -2861,16 +3749,16 @@ impl Toolkit {
                 // the firmware: its version, or "Update available"
                 let firmware = firmware_label(i, &found);
                 if !firmware.0.is_empty() {
-                    Self::draw_pill(ui, r.left() + cols[3], y, Self::toned(firmware));
+                    Self::draw_pill(ui, r.left() + cols[4], y, Self::toned(firmware));
                 }
                 // the kernel: its number ("hf" after the Modified kernel's), or "Update available"; the label
                 // alone (the word Custom, Stock or Community is not needed in this line)
                 let number = kernel_label(i, &packages);
                 if !number.0.is_empty() {
-                    Self::draw_pill(ui, r.left() + cols[4], y, Self::toned(number));
+                    Self::draw_pill(ui, r.left() + cols[5], y, Self::toned(number));
                 }
             }
-            Self::draw_pill(ui, r.left() + cols[5], y, Self::pill(row, &packages));
+            Self::draw_pill(ui, r.left() + cols[3], y, Self::pill(row, &packages));
             if let Some(i) = id {
                 Self::draw_pill(ui, r.left() + cols[6], y, Self::package_pill(Kind::Apps, i, &packages));
             }
@@ -2889,7 +3777,7 @@ impl Toolkit {
             // while the radio is at work or a search runs; a turning wait sign while it is read.
             let mut refresh = false;
             if is_radio && !searching && self.running_on(row.radio.address).is_none() && !self.restarting(row.radio.address) {
-                let spot = egui::Rect::from_center_size(egui::pos2(r.right() - 30.0, y), vec2(26.0, 26.0));
+                let spot = egui::Rect::from_center_size(egui::pos2(r.right() - REFRESH / 2.0 - 2.0, y), vec2(26.0, 26.0));
                 if self.refreshing.lock().unwrap().contains(&row.radio.address) {
                     egui::Spinner::new().size(18.0).color(INK2).paint_at(ui, spot.shrink(4.0));
                     ui.ctx().request_repaint_after(Duration::from_millis(100));
@@ -2944,7 +3832,13 @@ impl Toolkit {
             }
             now.push(radio.address);
         }
+        let (folder, hold) = (self.folder.clone(), self.hold_folder.clone());
         std::thread::spawn(move || {
+            // a changed packages folder is taken up first
+            let now = data_dir().map(|d| folder_stamp(&d.join("Packages"))).unwrap_or_default();
+            if folder.lock().unwrap().stamp != now && !hold.load(Ordering::SeqCst) && !shared.lock().unwrap().searching {
+                Self::take_up_folder(&shared, &folder, &ctx, Some(radio.address));
+            }
             let (on, banner) = radiofind::login_at(radio.address);
             radio.remote_login = on;
             radio.ssh_banner = banner;
@@ -3039,7 +3933,7 @@ impl Toolkit {
         let nothing = |_: &mut egui::Ui| {};
         match &row.known {
             Known::Read(id) => {
-                let left = (ui.available_width() * 0.56).floor();
+                let left = (ui.available_width() * 0.585).floor();
                 ui.horizontal_top(|ui| {
                     ui.allocate_ui_with_layout(vec2(left, 10.0), Layout::top_down(Align::Min), |ui| {
                         ui.set_width(left);
@@ -3146,6 +4040,9 @@ impl Toolkit {
             return;
         }
         let radio = row.radio.address;
+        if id.apps_laid {
+            return self.follow_copied(row, id, Some(image.clone()), image.version.clone(), image.name());
+        }
         let Some(ip) = local_ip_for(radio) else {
             *self.fw_send.lock().unwrap() = FwSend::Failed("This PC can't reach the radio's network.".to_string());
             return;
@@ -3154,58 +4051,149 @@ impl Toolkit {
             Err(why) => *self.fw_send.lock().unwrap() = FwSend::Failed(why),
             Ok(offer) => {
                 *self.fw_send.lock().unwrap() = FwSend::Idle;
-                *self.offer.lock().unwrap() = Some(Offering { offer, radio, name: image.name(), before: id.firmware.clone(), result: None });
+                let key = Instant::now();
+                *self.offer.lock().unwrap() = Some(Offering { way: Offered::Served(offer), key, radio, name: image.name(), stage: None, result: None });
                 let (slot, shared, ctx, password) = (self.offer.clone(), self.shared.clone(), self.ctx.clone(), row.password.clone());
-                let (hw, version, name) = (id.hardware_address.clone(), image.version.clone(), image.name());
-                std::thread::spawn(move || Self::watch_offer(slot, shared, ctx, radio, password, hw, version, name));
+                let (id, version, name) = (id.clone(), image.version.clone(), image.name());
+                std::thread::spawn(move || Self::watch_offer(slot, shared, ctx, radio, password, id, key, version, name));
             }
         }
     }
 
-    /// Waits for the radio to have the whole update, then reads it until it answers with the new firmware.
+    /// Copies the opened firmware to the radio picked, or with none takes up a file that is there from an earlier run,
+    /// and follows it in a worker until the radio runs it. Stop takes the file off.
+    fn follow_copied(&self, row: &Row, id: &Identity, image: Option<firmware::Image>, version: String, name: String) {
+        let (radio, key) = (row.radio.address, Instant::now());
+        *self.fw_send.lock().unwrap() = FwSend::Idle;
+        let first = if image.is_some() { Copied::Sending(0.0) } else { Copied::Ready };
+        *self.offer.lock().unwrap() = Some(Offering { way: Offered::Copied(first), key, radio, name: name.clone(), stage: None, result: None });
+        let (slot, shared, ctx, password, id) = (self.offer.clone(), self.shared.clone(), self.ctx.clone(), row.password.clone(), id.clone());
+        std::thread::spawn(move || {
+            // whether this copying is still wanted; the closing of its row or a Stop ends it
+            let go = || matches!(slot.lock().unwrap().as_ref(), Some(o) if o.key == key && o.way_is_not(Copied::Stopping));
+            let show = |now: Copied| {
+                if let Some(o) = slot.lock().unwrap().as_mut().filter(|o| o.key == key && o.way_is_not(Copied::Stopping)) {
+                    o.way = Offered::Copied(now);
+                }
+                ctx.request_repaint();
+            };
+            let end = |result: Option<(bool, String)>| {
+                let mut guard = slot.lock().unwrap();
+                if let Some(o) = guard.as_mut().filter(|o| o.key == key) {
+                    match result {
+                        Some(r) => o.result = Some(r),
+                        None => *guard = None,
+                    }
+                }
+                drop(guard);
+                ctx.request_repaint();
+            };
+            // after a Stop: what is on the radio goes, then the card is as before
+            let stopped = || {
+                let result = match firmware::take_off(radio, &password) {
+                    Ok(now) => {
+                        Self::set_known(&shared, radio, Known::Read(Box::new(now)), &password);
+                        None
+                    }
+                    Err(why) => Some((false, why)),
+                };
+                end(result);
+            };
+            if let Some(image) = image {
+                let sent = firmware::send(radio, &password, &id, &image, &|p| {
+                    show(Copied::Sending(p));
+                    go()
+                });
+                match sent {
+                    _ if !go() => return stopped(),
+                    Err(why) => return end(Some((false, why))),
+                    Ok(now) => Self::set_known(&shared, radio, Known::Read(Box::new(now)), &password),
+                }
+                show(Copied::Ready);
+            }
+            let tell = |w: firmware::Watched| {
+                show(match w {
+                    firmware::Watched::Ready => Copied::Ready,
+                    firmware::Watched::Installing => Copied::Installing,
+                    firmware::Watched::Finishing => Copied::Finishing,
+                    firmware::Watched::Lost => Copied::Lost,
+                })
+            };
+            match firmware::watch(radio, &password, &id.hardware_address, &id.firmware, &version, &tell, &go) {
+                Ok(firmware::Ended::Stopped) => stopped(),
+                Err(why) => {
+                    Self::await_radio(&shared, radio);
+                    end(Some((false, why)));
+                }
+                Ok(over) => {
+                    remember(&id.hardware_address, &format!("{} installed", name));
+                    let begin = Instant::now();
+                    loop {
+                        match radiolink::identify(radio, &password) {
+                            Ok(now) if now.hardware_address == id.hardware_address => {
+                                Self::set_known(&shared, radio, Known::Read(Box::new(now)), &password);
+                                break;
+                            }
+                            _ if begin.elapsed() > Duration::from_secs(5 * 60) => {
+                                Self::await_radio(&shared, radio);
+                                break;
+                            }
+                            _ => std::thread::sleep(Duration::from_secs(5)),
+                        }
+                    }
+                    end(Some((true, ended_words(over, &name))));
+                }
+            }
+        });
+    }
+
+    /// Whether the radio of `address` is at work with a copied firmware file, and how far.
+    fn copying(&self, address: Ipv4Addr) -> Option<f32> {
+        self.offer.lock().unwrap().as_ref().filter(|o| o.radio == address).and_then(|o| o.at_work())
+    }
+
+    /// Follows a firmware the radio takes from this PC until the radio runs it or has given it up.
     #[allow(clippy::too_many_arguments)]
-    fn watch_offer(slot: Arc<Mutex<Option<Offering>>>, shared: Arc<Mutex<Shared>>, ctx: egui::Context, radio: Ipv4Addr, password: String, hw: String, version: String, name: String) {
-        loop {
-            std::thread::sleep(Duration::from_secs(1));
+    fn watch_offer(slot: Arc<Mutex<Option<Offering>>>, shared: Arc<Mutex<Shared>>, ctx: egui::Context, radio: Ipv4Addr, password: String, id: Identity, key: Instant, version: String, name: String) {
+        // this offer, as long as it stands: Stop drops it
+        let of_this = |ask: &dyn Fn(&radiolink::offer::Offer) -> bool| match slot.lock().unwrap().as_ref() {
+            Some(Offering { way: Offered::Served(offer), key: k, .. }) if *k == key => ask(offer),
+            _ => false,
+        };
+        let downloaded = || of_this(&|o| o.status().downloaded.contains(&radio));
+        let go = || {
             ctx.request_repaint();
-            let guard = slot.lock().unwrap();
-            let Some(o) = guard.as_ref() else { return };
-            if o.radio != radio {
-                return;
-            }
-            if o.offer.status().downloaded.contains(&radio) {
-                break;
-            }
-            if !o.offer.running() {
-                return;
-            }
-        }
-        // the radio now checks the update, writes it and restarts by itself: about two to five minutes
-        let finish = |good: bool, text: String| {
-            if let Some(o) = slot.lock().unwrap().as_mut() {
-                o.offer.stop();
-                o.result = Some((good, text));
+            of_this(&|o| o.running() || o.status().downloaded.contains(&radio))
+        };
+        let tell = |now: firmware::Watched| {
+            if let Some(o) = slot.lock().unwrap().as_mut().filter(|o| o.key == key) {
+                o.stage = Some(now);
             }
             ctx.request_repaint();
         };
-        let begin = Instant::now();
-        std::thread::sleep(Duration::from_secs(60));
-        while begin.elapsed() < Duration::from_secs(15 * 60) {
-            if slot.lock().unwrap().is_none() {
-                return;
-            }
-            if let Ok(now) = radiolink::identify(radio, &password) {
-                if now.hardware_address == hw && now.firmware.trim() == version.trim() {
-                    remember(&hw, &format!("{} installed", name));
-                    Self::set_known(&shared, radio, Known::Read(Box::new(now)), &password);
-                    finish(true, format!("Your radio now has {}.", name));
-                    return;
-                }
-            }
-            std::thread::sleep(Duration::from_secs(10));
+        let result = firmware::watch_served(radio, &password, &id.hardware_address, &id.firmware, &version, &downloaded, &tell, &go);
+        if matches!(result, Ok(firmware::Ended::Stopped)) {
+            return;
         }
-        Self::await_radio(&shared, radio);
-        finish(false, "No new firmware after 15 minutes. Check the radio's screen. If it shows an error, it kept its old firmware.".to_string());
+        // what the radio has now, before it is said
+        match radiolink::identify(radio, &password) {
+            Ok(now) if now.hardware_address == id.hardware_address => Self::set_known(&shared, radio, Known::Read(Box::new(now)), &password),
+            _ => Self::await_radio(&shared, radio),
+        }
+        let result = match result {
+            Ok(over) => {
+                remember(&id.hardware_address, &format!("{} installed", name));
+                (true, ended_words(over, &name))
+            }
+            Err(why) => (false, why),
+        };
+        if let Some(o) = slot.lock().unwrap().as_mut().filter(|o| o.key == key) {
+            if let Offered::Served(offer) = &mut o.way {
+                offer.stop();
+                o.result = Some(result);
+            }
+        }
+        ctx.request_repaint();
     }
 
 
@@ -3250,14 +4238,28 @@ impl Toolkit {
         });
     }
 
-    /// The cards of the radio picked: Backup, Wi-Fi update, Firmware, Apps, Kernel.
+    /// The cards of the radio picked, numbered in the order things are installed, which is also that of the list's columns:
+    /// Backup, Wi-Fi update, Firmware, Kernel, Apps. The Wi-Fi update stands before the firmware because it brings the
+    /// radio back to its network after a firmware update; that update puts its own kernel on the radio and leaves the
+    /// apps out, so these two come after it.
     fn rows_of(&mut self, ui: &mut egui::Ui, row: &Row, id: &Identity) {
         let (packages, found, listing, firmware_listed) = {
             let f = self.folder.lock().unwrap();
             (f.packages.clone(), f.firmware.clone(), f.listing, f.firmware_listed)
         };
-        // a selection belongs to the listing it was made from: the folder listed again drops it
-        self.choices.retain(|_, c| c.listing == listing);
+        // the folder listed again: a selection stays when its package is still there (the firmware files come in later)
+        self.choices.retain(|slot, c| {
+            if c.listing == listing || (*slot == Slot::Firmware && !firmware_listed) {
+                return true;
+            }
+            match carried(c, listing, &Self::lines_of(*slot, id, &packages, &found)) {
+                Some(now) => {
+                    *c = now;
+                    true
+                }
+                None => false,
+            }
+        });
         if self.select.as_ref().is_some_and(|d| d.listing != listing) {
             self.select = None;
         }
@@ -3270,13 +4272,14 @@ impl Toolkit {
         }
         self.show_hooks(id, &packages, &found, listing, firmware_listed);
         // the Backup row is the first
-        let others = self.busy_but(None) || self.restarting(row.radio.address);
-        self.backup_row(ui, row, id, others);
-        self.package_row(ui, row, id, Kind::Wifi, &packages, listing);
-        // the Apps row comes after the Firmware row
-        self.firmware_row(ui, row, id, &found, listing, firmware_listed);
-        self.package_row(ui, row, id, Kind::Apps, &packages, listing);
-        self.package_row(ui, row, id, Kind::Kernel, &packages, listing);
+        let others = self.busy_but(None) || self.restarting(row.radio.address) || self.copying(row.radio.address).is_some();
+        let mut steps = Steps::default();
+        steps.card(ui, |ui| self.backup_row(ui, row, id, others));
+        steps.card(ui, |ui| self.package_row(ui, row, id, Kind::Wifi, &packages, listing));
+        steps.card(ui, |ui| self.firmware_row(ui, row, id, &found, listing, firmware_listed));
+        steps.card(ui, |ui| self.package_row(ui, row, id, Kind::Kernel, &packages, listing));
+        steps.card(ui, |ui| self.package_row(ui, row, id, Kind::Apps, &packages, listing));
+        steps.draw(ui);
         // the "Select package" list of the card it was opened from
         if let Some(d) = self.select.clone() {
             let lines = Self::lines_of(d.slot, id, &packages, &found);
@@ -3305,7 +4308,8 @@ impl Toolkit {
     /// in that card; `show.press=Apps` presses the button that selection added; `show.data_folder=yes` opens the
     /// "Data Folder" window, as "Change" in the bottom line does, and `show.moving=yes` opens it as it is while
     /// the data is moved (drawn only: nothing is moved); `show.backup=0.4 Reading mtd1_ubi.bin, 3 of 8.` draws the
-    /// Backup row as it is while a backup runs, and `show.backup=stopping` as it is after Stop. The cards are named as their lists
+    /// Backup row as it is while a backup runs, `show.backup=stopping` as it is after Stop, and `show.restore=` with the same
+    /// two parts as it is while a restore runs. The cards are named as their lists
     /// are: Wi-Fi, Firmware, Apps, Kernel. Nothing is ever started on a radio while the fake radio is set.
     fn show_hooks(&mut self, id: &Identity, packages: &[Listed], found: &[firmware::Found], listing: u64, firmware_listed: bool) {
         if self.show_hook_done || listing == 0 || !firmware_listed {
@@ -3324,6 +4328,8 @@ impl Toolkit {
                 if let Some(slot) = slot_of(value) {
                     self.select = Some(SelectDialog { slot, listing, picked: first_pick(&Self::lines_of(slot, id, packages, found)) });
                 }
+            } else if key == "show.fail" {
+                panic!("asked for by the test: {}", value.trim());
             } else if key == "show.data_folder" {
                 if value.trim() == "yes" {
                     self.data_window = Some(DataWindow::open());
@@ -3334,14 +4340,33 @@ impl Toolkit {
                     self.data_window = Some(DataWindow::open());
                     *self.data_move.lock().unwrap() = MoveState { running: true, what: "Full Backup, 2 of 3.".to_string(), part: 0.58, ..MoveState::default() };
                 }
-            } else if key == "show.backup" {
+            } else if key == "show.backup" || key == "show.restore" {
                 // the Backup row as it is while a backup runs, drawn only: how far along (0 to 1) and the row's
                 // line, or "stopping" for the row after Stop was pressed
                 let (part, line) = value.trim().split_once(' ').unwrap_or((value.trim(), ""));
                 if part == "stopping" {
                     self.stop_backup.store(true, Ordering::SeqCst);
                 }
-                *self.backup.lock().unwrap() = BackupWork::Running { text: line.replace("\\n", "\n"), part: part.parse().unwrap_or(0.4), restore: line.starts_with("Restoring") };
+                *self.backup.lock().unwrap() = BackupWork::Running { text: line.replace("\\n", "\n"), part: part.parse().unwrap_or(0.4), restore: key == "show.restore" };
+            } else if key == "show.firmware" {
+                // the Firmware card as it is for a file copied to the radio, drawn only: "0.4", "ready", "installing",
+                // "stopping", "done" or "failed"; the name is the newest firmware file's
+                let now = match value.trim() {
+                    "installing" => Copied::Installing,
+                    "finishing" => Copied::Finishing,
+                    "lost" => Copied::Lost,
+                    "stopping" => Copied::Stopping,
+                    p => p.parse().map(Copied::Sending).unwrap_or(Copied::Ready),
+                };
+                let name = found.first().map(|f| f.name.clone()).unwrap_or_else(|| firmware_name("9.0.2 r17164"));
+                let result = match value.trim() {
+                    "done" => Some((true, ended_words(firmware::Ended::Installed, &name))),
+                    "failed" => Some((false, "The file was not copied correctly. Try again.".to_string())),
+                    _ => None,
+                };
+                if let Some(radio) = self.selected {
+                    *self.offer.lock().unwrap() = Some(Offering { way: Offered::Copied(now), key: Instant::now(), radio, name, stage: None, result });
+                }
             } else if key == "show.press" {
                 if let (Some(Slot::Package(kind)), Some(c)) = (slot_of(value), slot_of(value).and_then(|s| self.choices.get(&s))) {
                     // as the card's own button does it, short of starting anything
@@ -3382,7 +4407,7 @@ impl Toolkit {
         let slot = self.card_work(kind);
         let work = slot.lock().unwrap().clone();
         // nothing starts here while another card of this radio works
-        let others_busy = self.busy_but(Some(kind)) || self.backup_busy() || matches!(*self.fw_send.lock().unwrap(), FwSend::Installing(..));
+        let others_busy = self.busy_but(Some(kind)) || self.backup_busy() || self.copying(row.radio.address).is_some() || matches!(*self.fw_send.lock().unwrap(), FwSend::Installing(..));
         let state = id.states.get(&kind);
         let nothing = |_: &mut egui::Ui| {};
         let mut next: Option<Work> = None;
@@ -3538,13 +4563,8 @@ impl Toolkit {
         }
     }
 
-    /// The Firmware card (made like the other three). The sentence says what the radio has; "Select package"
-    /// lists the folder's firmware files; the button of a selection opens and checks the file, then shows it on the
-    /// radio (the radio's own Software Update menu).
-    fn firmware_row(&mut self, ui: &mut egui::Ui, row: &Row, id: &Identity, found: &[firmware::Found], listing: u64, listed: bool) {
-        let nothing = |_: &mut egui::Ui| {};
-        let busy = self.busy_but(None) || self.backup_busy();
-        // a file that was selected and asked for has been opened and checked: it is shown on the radio
+    /// A file that was selected and asked for has been opened and checked: it is shown on the radio.
+    fn take_opened(&self, row: &Row, id: &Identity) {
         let ready = {
             // one lock for the look and the taking (a second lock inside a `match` on the first would never return)
             let mut slot = self.firmware.lock().unwrap();
@@ -3559,47 +4579,63 @@ impl Toolkit {
         };
         if let Some(image) = ready {
             match image.fits(id) {
-                Ok(()) => self.offer_firmware(row, id, *image),
+                Ok(()) => match image.room_on(&id.flash) {
+                    Ok(()) => self.offer_firmware(row, id, *image),
+                    Err(why) => *self.fw_send.lock().unwrap() = FwSend::Failed(why),
+                },
                 Err(why) => *self.fw_send.lock().unwrap() = FwSend::Failed(format!("{} is {}. {}", image.file_name, image.name(), why)),
             }
         }
+    }
+
+    /// Stop, or Close: a firmware on its way is ended.
+    fn stop_firmware(&self) {
+        let mut slot = self.offer.lock().unwrap();
+        match slot.as_mut() {
+            // the worker takes the file off and then drops this
+            Some(o) if o.result.is_none() && matches!(o.way, Offered::Copied(_)) => o.way = Offered::Copied(Copied::Stopping),
+            // dropping the offer stops it; the watcher then ends by itself
+            _ => *slot = None,
+        }
+    }
+
+    /// The Firmware card (made like the other three). The sentence says what the radio has; "Select package"
+    /// lists the folder's firmware files; the button of a selection opens and checks the file, then shows it on the
+    /// radio (the radio's own Software Update menu).
+    fn firmware_row(&mut self, ui: &mut egui::Ui, row: &Row, id: &Identity, found: &[firmware::Found], listing: u64, listed: bool) {
+        let nothing = |_: &mut egui::Ui| {};
+        let busy = self.busy_but(None) || self.backup_busy();
+        // a file on the radio from an earlier run of the Toolkit
+        if fake_radio_file().is_none() && !busy && !self.offer.lock().unwrap().as_ref().is_some_and(|o| o.radio == row.radio.address || o.running()) {
+            match left_file(id) {
+                Some(LeftFile::Follow(version)) => {
+                    let name = firmware_name(&version);
+                    self.follow_copied(row, id, None, version, name);
+                }
+                // once in a run: a radio that keeps it is not asked over and over
+                Some(LeftFile::TakeOff) if self.taken_off.insert(row.radio.address) => self.take_off_firmware(row),
+                _ => {}
+            }
+        }
+        self.take_opened(row, id);
         let sending = self.fw_send.lock().unwrap().clone();
         let (checking, bad) = match &*self.firmware.lock().unwrap() {
             Fw::Checking(name) => (Some(name.clone()), None),
             Fw::Bad(name, why) => (None, Some(format!("{}: {}", name, why))),
             _ => (None, None),
         };
-        let (mut open_list, mut go, mut take_off) = (false, false, false);
+        let (mut open_list, mut go) = (false, false);
         // the firmware offered to this radio from this PC
         let mut stop_offer = false;
         let mut offering = false;
         if let Some(o) = self.offer.lock().unwrap().as_ref().filter(|o| o.radio == row.radio.address) {
             offering = true;
             self.ctx.request_repaint_after(Duration::from_secs(1));
-            let st = o.offer.status();
-            let pct = o.offer.events(0).iter().rev().find_map(|e| match e {
-                radiolink::offer::Event::DownloadProgress(a, sent, size) if *a == o.radio && *size > 0 => Some(*sent as f32 / *size as f32),
-                radiolink::offer::Event::DownloadStarted(a, _) if *a == o.radio => Some(0.0),
-                _ => None,
-            });
-            let ended = o.offer.events(0).iter().rev().find_map(|e| if let radiolink::offer::Event::Ended(why) = e { Some(why.clone()) } else { None });
-            let (text, color, bar) = if let Some((good, text)) = &o.result {
-                (text.clone(), if *good { ACC_INK } else { RED }, None)
-            } else if st.downloaded.contains(&o.radio) {
-                (format!("Installing {}. The radio restarts on its own in a few minutes. Keep this window open.", o.name), INK2, Some(1.0))
-            } else if st.downloading.contains(&o.radio) {
-                (format!("Downloading ({:.0}%).", pct.unwrap_or(0.0) * 100.0), INK2, pct)
-            } else if !st.running {
-                (ended.unwrap_or_else(|| "The offer stopped.".to_string()), RED, None)
-            } else if st.seen.contains(&o.radio) {
-                (format!("The radio sees {}. On the radio: Home > Settings > Advanced > Software Update, then choose it.", o.name), ACC_INK, None)
-            } else {
-                (format!("On the radio: Home > Settings > Advanced > Software Update. {} shows up there within a minute. Keep this window open.", o.name), INK2, None)
-            };
-            let _ = &o.before;
-            let done = o.result.is_some() || !st.running;
-            item(ui, true, "F", "Firmware", &text, color, 130.0, |ui| {
-                stop_offer = plain_button(ui, if done { "Close" } else { "Stop" }).clicked();
+            let (text, color, bar, stop) = offer_words(o);
+            item(ui, true, "F", "Firmware", &text, color, if stop.is_empty() { 0.0 } else { 130.0 }, |ui| {
+                if !stop.is_empty() {
+                    stop_offer = plain_button(ui, stop).clicked();
+                }
             }, |ui| {
                 if let Some(p) = bar {
                     ui.add_space(6.0);
@@ -3608,8 +4644,7 @@ impl Toolkit {
             });
         }
         if stop_offer {
-            // dropping the offer stops it; the watcher then ends by itself
-            *self.offer.lock().unwrap() = None;
+            self.stop_firmware();
         }
         if offering {
         } else if let FwSend::Installing(text, part) = &sending {
@@ -3619,17 +4654,9 @@ impl Toolkit {
             });
         } else if let Some(name) = &checking {
             item(ui, true, "F", "Firmware", &format!("Checking {}.", name), INK2, 0.0, nothing, nothing);
-        } else if !id.firmware_file.is_empty() {
-            let text = format!("{} is on your radio from an earlier visit and takes room for apps. Take it off, or open the file again here to install it.", id.firmware_file);
-            // no button while the radio is at other work (as below)
-            item(ui, true, "F", "Firmware", &text, ACC_INK, if busy { 0.0 } else { 130.0 }, |ui| {
-                if !busy {
-                    take_off = plain_button(ui, "Take it off").clicked();
-                }
-            }, nothing);
         } else {
             // the offer goes to one radio at a time; another radio waits until that one is done
-            let other_offer = self.offer.lock().unwrap().as_ref().is_some_and(|o| o.radio != row.radio.address && o.result.is_none() && o.offer.status().running);
+            let other_offer = self.offer.lock().unwrap().as_ref().is_some_and(|o| o.radio != row.radio.address && o.running());
             let chosen = self.choices.get(&Slot::Firmware).map(|c| c.line.clone());
             let (plain, action) = firmware_card(id, found, chosen.as_ref());
             let (text, color) = if other_offer {
@@ -3669,9 +4696,6 @@ impl Toolkit {
             if let Some(c) = self.choices.remove(&Slot::Firmware) {
                 self.open_firmware(c.line.path);
             }
-        }
-        if take_off {
-            self.take_off_firmware(row);
         }
     }
 
@@ -3870,6 +4894,9 @@ impl Toolkit {
 
     /// The operation running on the radio at `address`, in a few words, and how far along; none when it is free.
     fn running_on(&self, address: Ipv4Addr) -> Option<(&'static str, f32)> {
+        if let Some(part) = self.copying(address) {
+            return Some(("Installing firmware", part));
+        }
         if self.current == Some(address) {
             running_of(&self.work, &self.apps, &self.kernel, &self.backup, &self.fw_send)
         } else {
@@ -3918,6 +4945,9 @@ impl Toolkit {
     fn working(&self) -> Vec<Ipv4Addr> {
         let mut out: Vec<Ipv4Addr> = self.slots.iter().filter(|(_, s)| s.running().is_some()).map(|(a, _)| *a).collect();
         if let Some(a) = self.current.filter(|a| self.running_on(*a).is_some()) {
+            out.push(a);
+        }
+        if let Some(a) = self.offer.lock().unwrap().as_ref().filter(|o| o.at_work().is_some()).map(|o| o.radio).filter(|a| !out.contains(a)) {
             out.push(a);
         }
         // a radio restarting from the "Restart radio" button keeps its row too
@@ -4024,11 +5054,9 @@ impl Toolkit {
             }
             _ => {
                 // the row says only when the last backup was; Restore opens a dialog
-                let (text, color) = match (&state, list.first()) {
-                    (BackupWork::Done { good, text }, _) => (text.clone(), if *good { ACC_INK } else { RED }),
-                    (_, Some(s)) if list.len() > 1 => (format!("Last backup {}. {} backups on this PC.", short_when(&s.when), list.len()), INK2),
-                    (_, Some(s)) => (format!("Last backup {}.", short_when(&s.when)), INK2),
-                    _ => ("No backup yet. A backup takes about 15 minutes.".to_string(), INK2),
+                let (text, color) = match &state {
+                    BackupWork::Done { good, text } => (text.clone(), if *good { ACC_INK } else { RED }),
+                    _ => (backup_words(&list), INK2),
                 };
                 let shown = if others_busy { 0.0 } else if list.is_empty() { 1.0 } else { 2.0 };
                 item(ui, !others_busy, "B", "Backup", &text, color, 115.0 * shown, |ui| {
@@ -4060,77 +5088,104 @@ impl Toolkit {
             self.test_backup_go = None;
             go = true;
         }
-        if let Some((folder, when, parts)) = restore.filter(|_| fake_radio_file().is_none()) {
-            let (work, shared, address, password, id) = (self.backup.clone(), self.shared.clone(), row.radio.address, row.password.clone(), id.clone());
-            let ctx = self.ctx.clone();
-            *work.lock().unwrap() = BackupWork::Running { text: "Connecting to the radio.".to_string(), part: 0.0, restore: true };
-            std::thread::spawn(move || {
-                let done = |good: bool, text: String| {
-                    *work.lock().unwrap() = BackupWork::Done { good, text };
-                    ctx.request_repaint();
-                };
-                let Some(data) = data_dir() else {
-                    return done(false, "Couldn't find the data folder. Nothing changed.".to_string());
-                };
-                let pc = data.join("Changes").join("Restore").join(id.hardware_address.replace(':', "")).join(chrono::Local::now().format("%Y-%m-%d %H%M%S").to_string());
-                let show = |text: &str, part: f32| {
-                    *work.lock().unwrap() = BackupWork::Running { text: format!("Restoring {}. {}", when, text), part, restore: true };
-                    ctx.request_repaint();
-                };
-                match radiolink::restore::restore(address, &password, &id, &folder, parts, &pc, &show) {
-                    Ok((report, after)) => {
-                        remember(&id.hardware_address, &format!("Restored the backup of {}", when));
-                        if let Some(now) = after {
-                            Self::set_known(&shared, address, Known::Read(Box::new(now)), &password);
-                        }
-                        done(true, format!("Done. {}", report));
-                    }
-                    Err(why) => done(false, format!("That did not work: {}.", why)),
-                }
-            });
+        if let Some((folder, when, parts)) = restore {
+            self.start_restore(row, id, folder, when, parts);
         }
-        if go && fake_radio_file().is_none() {
-            let (work, stop_backup, address, password, id) = (
-                self.backup.clone(),
-                self.stop_backup.clone(),
-                row.radio.address,
-                row.password.clone(),
-                id.clone(),
-            );
-            let ctx = self.ctx.clone();
-            stop_backup.store(false, Ordering::SeqCst);
-            *work.lock().unwrap() = BackupWork::Running { text: "Connecting to the radio.".to_string(), part: 0.0, restore: false };
-            std::thread::spawn(move || {
-                let done = |good: bool, text: String| {
-                    *work.lock().unwrap() = BackupWork::Done { good, text };
-                    ctx.request_repaint();
-                };
-                let Some(data) = data_dir() else {
-                    return done(false, "Couldn't write to the data folder. Nothing was read.".to_string());
-                };
-                let when = chrono::Local::now().format("%Y-%m-%d %H%M").to_string();
-                let show = |text: &str, part: f32| {
-                    *work.lock().unwrap() = BackupWork::Running { text: format!("{}", text), part, restore: false };
-                    ctx.request_repaint();
-                };
-                let stopped = move || stop_backup.load(Ordering::SeqCst);
-                match radiolink::backup::backup(address, &password, &id, &data, &when, &show, &stopped) {
-                    Ok(folder) => match radiolink::backup::verify(&folder) {
-                        Ok(n) => {
-                            remember(&id.hardware_address, "Backed up");
-                            done(true, format!("Backed up and checked ({} parts).", n));
-                        }
-                        Err(why) => done(false, format!("The backup didn't check out: {}.", why)),
-                    },
-                    // stopped by the user: nothing went wrong and nothing was kept, so the row is as it was before
-                    Err(why) if why == radiolink::backup::STOPPED => {
-                        *work.lock().unwrap() = BackupWork::Idle;
-                        ctx.request_repaint();
-                    }
-                    Err(why) => done(false, format!("That did not work: {}.", why)),
-                }
-            });
+        if go {
+            self.start_backup(row, id);
         }
+    }
+
+    /// Puts the parts of a backup back on the radio of `row` in a worker thread; `when` names the backup.
+    fn start_restore(&self, row: &Row, id: &Identity, folder: PathBuf, when: String, parts: radiolink::restore::Parts) {
+        if fake_radio_file().is_some() {
+            return;
+        }
+        let (work, shared, address, password, id) = (self.backup.clone(), self.shared.clone(), row.radio.address, row.password.clone(), id.clone());
+        let ctx = self.ctx.clone();
+        *work.lock().unwrap() = BackupWork::Running { text: "Connecting to the radio.".to_string(), part: 0.0, restore: true };
+        std::thread::spawn(move || {
+            let done = |good: bool, text: String| {
+                *work.lock().unwrap() = BackupWork::Done { good, text };
+                ctx.request_repaint();
+            };
+            let Some(data) = data_dir() else {
+                return done(false, "Couldn't find the data folder. Nothing changed.".to_string());
+            };
+            let pc = data.join("Changes").join("Restore").join(id.hardware_address.replace(':', "")).join(chrono::Local::now().format("%Y-%m-%d %H%M%S").to_string());
+            let show = |text: &str, part: f32| {
+                // the counter's four lines alone; a step's sentence after the backup's name
+                let text = if text.lines().count() > 2 { text.to_string() } else { format!("Restoring {}. {}", when, text) };
+                *work.lock().unwrap() = BackupWork::Running { text, part, restore: true };
+                ctx.request_repaint();
+            };
+            match radiolink::restore::restore(address, &password, &id, &folder, parts, &pc, &show) {
+                Ok((report, after)) => {
+                    let made = folder.file_name().map(|n| dated_when(&n.to_string_lossy())).unwrap_or_else(|| when.clone());
+                    remember(&id.hardware_address, &format!("Restored the backup of {}", made));
+                    if let Some(now) = after {
+                        Self::set_known(&shared, address, Known::Read(Box::new(now)), &password);
+                    }
+                    done(true, format!("Done. {}", report));
+                }
+                Err(why) => done(false, format!("That did not work: {}.", why)),
+            }
+        });
+    }
+
+    /// Backs the radio of `row` up into the data folder in a worker thread, and checks what was written.
+    fn start_backup(&self, row: &Row, id: &Identity) {
+        if fake_radio_file().is_some() {
+            return;
+        }
+        let (work, stop_backup, address, password, id) = (
+            self.backup.clone(),
+            self.stop_backup.clone(),
+            row.radio.address,
+            row.password.clone(),
+            id.clone(),
+        );
+        let ctx = self.ctx.clone();
+        stop_backup.store(false, Ordering::SeqCst);
+        *work.lock().unwrap() = BackupWork::Running { text: "Connecting to the radio.".to_string(), part: 0.0, restore: false };
+        std::thread::spawn(move || {
+            let done = |good: bool, text: String| {
+                *work.lock().unwrap() = BackupWork::Done { good, text };
+                ctx.request_repaint();
+            };
+            let Some(data) = data_dir() else {
+                return done(false, "Couldn't write to the data folder. Nothing was read.".to_string());
+            };
+            let when = chrono::Local::now().format("%Y-%m-%d %H%M").to_string();
+            let show = |text: &str, part: f32| {
+                // each loss of the connection with its cause, for whoever looks into it
+                if text == radiolink::backup::RECONNECTING {
+                    radiolink::backup::take_losses().iter().for_each(|l| note_failure(l));
+                }
+                *work.lock().unwrap() = BackupWork::Running { text: format!("{}", text), part, restore: false };
+                ctx.request_repaint();
+            };
+            let stopped = move || stop_backup.load(Ordering::SeqCst);
+            match radiolink::backup::backup(address, &password, &id, &data, &when, &show, &stopped) {
+                Ok(folder) => match radiolink::backup::verify(&folder) {
+                    Ok(n) => {
+                        remember(&id.hardware_address, "Backed up");
+                        done(true, format!("Backed up and checked ({} parts).", n));
+                    }
+                    Err(why) => done(false, format!("The backup didn't check out: {}.", why)),
+                },
+                // stopped by the user: nothing went wrong and nothing was kept, so the row is as it was before
+                Err(why) if why == radiolink::backup::STOPPED => {
+                    *work.lock().unwrap() = BackupWork::Idle;
+                    ctx.request_repaint();
+                }
+                Err(why) => {
+                    radiolink::backup::take_losses().iter().for_each(|l| note_failure(l));
+                    note_failure(&format!("Backup of {}: {}", id.name, why));
+                    done(false, format!("That did not work: {}.", why))
+                }
+            }
+        });
     }
 
 }
@@ -4155,7 +5210,10 @@ impl eframe::App for Toolkit {
             let working = self.working();
             let busy = !working.is_empty();
             self.shared.lock().unwrap().working = working.clone();
-
+            let offering = self.offer.lock().unwrap().as_ref().is_some_and(|o| o.result.is_none());
+            keep_awake(busy || offering || matches!(*self.online.lock().unwrap(), Online::Loading { .. }));
+            let asking = [&self.work, &self.apps, &self.kernel].iter().any(|w| matches!(*w.lock().unwrap(), Work::Ask(_)));
+            self.hold_folder.store(busy || asking || self.select.is_some() || self.select_wait.is_some() || self.data_window.is_some(), Ordering::SeqCst);
             // closing the window while a radio works asks first (a backup would end partway when the program is closed)
             let ctx = ui.ctx().clone();
             if ctx.input(|i| i.viewport().close_requested()) && busy && !self.close_anyway {
@@ -4240,23 +5298,39 @@ impl eframe::App for Toolkit {
             let version_at = ui.painter().text(egui::pos2(r.right() - 18.0, r.center().y), Align2::RIGHT_CENTER, format!("Toolkit {}", VERSION), FontId::proportional(12.0), INK3);
 
             // the copyright line, to the left of the Toolkit's version on the bottom bar
-            ui.painter().text(egui::pos2(version_at.left() - 28.0, r.center().y), Align2::RIGHT_CENTER, "\u{a9} 2026 Hieronymus Fox", FontId::proportional(12.0), INK3);
+            let owner_at = ui.painter().text(egui::pos2(version_at.left() - 28.0, r.center().y), Align2::RIGHT_CENTER, "\u{a9} 2026 Hieronymus Fox", FontId::proportional(12.0), INK3);
 
             // the data folder, at the bottom of the window ("Data Folder:" with the main path), with a small Change
             // beside it. The Data Folder window's "Use the default" returns to the default folder, and takes the data
             // along.
             let now = data_dir();
             let path = now.as_ref().map(|d| d.display().to_string()).unwrap_or_default();
-            let shown = ui.painter().text(egui::pos2(found_at.right() + 28.0, r.center().y), Align2::LEFT_CENTER, format!("Data Folder: {}", path), FontId::proportional(12.0), INK2);
+            // a mark before it while portable mode is on; a path too long for the line is cut, so that "Change"
+            // never stands on the words at the right
+            let mut left = found_at.right() + 28.0;
+            if portable_mode() {
+                let words = ui.painter().layout_no_wrap("Portable mode".to_string(), FontId::proportional(12.0), ACC_INK);
+                let pill = egui::Rect::from_min_size(egui::pos2(left, r.center().y - 9.0), vec2(words.size().x + 20.0, 18.0));
+                ui.painter().rect_filled(pill, 9.0, ACC_BG);
+                ui.painter().galley(egui::pos2(left + 10.0, r.center().y - words.size().y / 2.0), words, ACC_INK);
+                left = pill.right() + 14.0;
+            }
+            let mut job = egui::text::LayoutJob::simple_singleline(format!("Data Folder: {}", path), FontId::proportional(12.0), INK2);
+            job.wrap = egui::text::TextWrapping::truncate_at_width((owner_at.left() - 28.0 - 60.0 - left).max(60.0));
+            let words = ui.painter().layout_job(job);
+            let shown = egui::Rect::from_min_size(egui::pos2(left, r.center().y - words.size().y / 2.0), words.size());
+            ui.painter().galley(shown.min, words, INK2);
             let link = |ui: &mut egui::Ui, x: f32, word: &str| -> (bool, f32) {
-                let galley = ui.painter().layout_no_wrap(word.to_string(), FontId::proportional(12.0), ACC_INK);
+                // grey while a radio is worked on: it cannot be pressed then
+                let ink = if busy { INK3 } else { ACC_INK };
+                let galley = ui.painter().layout_no_wrap(word.to_string(), FontId::proportional(12.0), ink);
                 let spot = egui::Rect::from_min_size(egui::pos2(x, r.center().y - 9.0), vec2(galley.size().x, 18.0));
                 let resp = ui.interact(spot, ui.scope_id().with(("data folder", word)), Sense::click());
-                if resp.hovered() {
+                if resp.hovered() && !busy {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                     ui.painter().hline(spot.x_range(), spot.bottom() - 2.0, Stroke::new(1.0, ACC_INK));
                 }
-                ui.painter().galley(egui::pos2(x, r.center().y - galley.size().y / 2.0), galley, ACC_INK);
+                ui.painter().galley(egui::pos2(x, r.center().y - galley.size().y / 2.0), galley, ink);
                 (resp.clicked() && !busy, spot.right())
             };
             let (change, _) = link(ui, shown.right() + 12.0, "Change");
@@ -4265,6 +5339,7 @@ impl eframe::App for Toolkit {
                 self.data_window = Some(DataWindow::open());
             }
             self.data_folder_window(&ctx);
+            self.online_window(&ctx, busy);
             if let Some(address) = self.restart_ask {
                 match rows.iter().find(|r| r.radio.address == address) {
                     Some(row) => {
@@ -4283,7 +5358,7 @@ impl eframe::App for Toolkit {
                     None => self.restart_ask = None,
                 }
             }
-            let reading = rows.iter().any(|r| matches!(r.known, Known::Reading));
+            let reading = rows.iter().any(|r| still_reading(&r.known));
             if searching || reading || busy {
                 ui.ctx().request_repaint_after(Duration::from_millis(200));
             }
@@ -4323,6 +5398,12 @@ fn work_area() -> Option<(f32, f32, f32, f32)> {
 }
 
 fn main() -> eframe::Result {
+    // with a command the program works in the terminal; without one the window opens
+    let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().to_string()).collect();
+    if !args.is_empty() {
+        std::process::exit(cli::run(&args));
+    }
+    std::panic::set_hook(Box::new(|why| note_failure(&why.to_string())));
     let title = format!("UE Smart Radio Toolkit {}", VERSION);
     // the window opens whole on the screen: no taller or
     // wider than the work area with room for its title bar and edges, and centered in it
@@ -4334,8 +5415,8 @@ fn main() -> eframe::Result {
         h = h.min(sh - 50.0).max(300.0);
         viewport = viewport.with_position([left + ((sw - w) / 2.0).max(0.0), top + ((sh - 50.0 - h) / 2.0).max(0.0)]);
     }
-    // the program's own picture for the title bar and the taskbar: a radio, drawn for 16 pixels and kept here four
-    // times as large, so that it stays sharp at 16, 32 and 64
+    // the program's own picture for the title bar and the taskbar: the radio's screen and dial, 256 pixels wide;
+    // eframe makes the two sizes Windows asks for
     if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../../assets/icon_window.png")) {
         viewport = viewport.with_icon(std::sync::Arc::new(icon));
     }
@@ -4343,7 +5424,11 @@ fn main() -> eframe::Result {
         viewport: viewport.with_inner_size([w, h]).with_min_inner_size([w.min(1000.0), h.min(560.0)]),
         ..Default::default()
     };
-    eframe::run_native(&title, options, Box::new(|cc| Ok(Box::new(Toolkit::new(cc)))))
+    let ended = eframe::run_native(&title, options, Box::new(|cc| Ok(Box::new(Toolkit::new(cc)))));
+    if let Err(why) = &ended {
+        note_failure(&format!("The window ended: {why}"));
+    }
+    ended
 }
 
 #[cfg(test)]
@@ -4456,9 +5541,9 @@ mod tests {
         assert_eq!(kernel, Card { text: "Community 9.0.2 kernel (Original) is installed.".to_string(), open: true, remove: false, select: true, action: None, restart: None });
         // firmware: the radio's own version by the name firmware files get; nothing about updates with no newer one
         let id = radio("9.0.2 r17160");
-        assert_eq!(firmware_card(&id, &[firmware_file("9.0.2 r17160", &[5]), firmware_file("7.7.3 r16676", &[5])], None), ("Community Firmware 9.0.2 is installed.".to_string(), None));
-        assert_eq!(firmware_card(&radio("7.7.3 r16676"), &[], None).0, "Logitech firmware 7.7.3 is installed.");
-        assert_eq!(firmware_card(&radio("10.0.0 r16857"), &[], None).0, "UE Smart Radio firmware 10.0.0 is installed.");
+        assert_eq!(firmware_card(&id, &[firmware_file("9.0.2 r17160", &[5]), firmware_file("7.7.3 r16676", &[5])], None), ("Community Firmware 9.0.2 r17160 is installed.".to_string(), None));
+        assert_eq!(firmware_card(&radio("7.7.3 r16676"), &[], None).0, "Logitech firmware 7.7.3 r16676 is installed.");
+        assert_eq!(firmware_card(&radio("10.0.0 r16857"), &[], None).0, "UE Smart Radio firmware 10.0.0 r16857 is installed.");
     }
 
     /// The known-wrong cases of "Update available.": each of these must not say it.
@@ -4488,9 +5573,9 @@ mod tests {
         assert_eq!(card_of(Kind::Apps, Some(&state("fits=yes\ninstalled=\n")), false, &folder(), None).text, "Not installed.");
         // firmware: a newer file made for another hardware version, and an older file
         let id = radio("7.7.3 r16676");
-        assert_eq!(firmware_card(&id, &[firmware_file("9.0.2 r17160", &[7]), firmware_file("7.7.2 r9000", &[5])], None).0, "Logitech firmware 7.7.3 is installed.");
+        assert_eq!(firmware_card(&id, &[firmware_file("9.0.2 r17160", &[7]), firmware_file("7.7.2 r9000", &[5])], None).0, "Logitech firmware 7.7.3 r16676 is installed.");
         // and the known-right one
-        assert_eq!(firmware_card(&id, &[firmware_file("9.0.2 r17160", &[5])], None).0, "Logitech firmware 7.7.3 is installed. Update available.");
+        assert_eq!(firmware_card(&id, &[firmware_file("9.0.2 r17160", &[5])], None).0, "Logitech firmware 7.7.3 r16676 is installed. Update available.");
     }
 
     /// The list of one card only, newest first, "newest" and "on this radio" beside their lines,
@@ -4515,7 +5600,11 @@ mod tests {
         // firmware files the same way
         let lines = firmware_lines(&radio("7.7.3 r16676"), &[firmware_file("9.0.2 r17160", &[5]), firmware_file("7.7.3 r16676", &[5])]);
         let said: Vec<(&str, &str)> = lines.iter().map(|l| (l.name.as_str(), l.note.as_str())).collect();
-        assert_eq!(said, [("Community Firmware 9.0.2", "newest"), ("Logitech firmware 7.7.3", "on this radio")]);
+        assert_eq!(said, [("Community Firmware 9.0.2 r17160", "newest"), ("Logitech firmware 7.7.3 r16676", "on this radio")]);
+        // two builds of one number are told apart
+        let lines = firmware_lines(&radio("9.0.2 r17160"), &[firmware_file("9.0.2 r17164", &[5]), firmware_file("9.0.2 r17160", &[5])]);
+        let said: Vec<(&str, &str)> = lines.iter().map(|l| (l.name.as_str(), l.note.as_str())).collect();
+        assert_eq!(said, [("Community Firmware 9.0.2 r17164", "newest"), ("Community Firmware 9.0.2 r17160", "on this radio")]);
         // a radio that has the newest: the one line says one thing
         let lines = package_lines(Kind::Apps, Some(&state("fits=yes\ninstalled=0.1.12\n")), &folder);
         assert_eq!((lines[0].note.as_str(), lines[0].newest), ("on this radio", true));
@@ -4548,8 +5637,8 @@ mod tests {
         let found = [firmware_file("9.0.2 r17160", &[5]), firmware_file("7.7.3 r16676", &[5])];
         let lines = firmware_lines(&id, &found);
         assert_eq!(firmware_card(&id, &found, Some(&lines[0])).1.as_deref(), Some("Update"));
-        assert_eq!(firmware_card(&id, &found, Some(&lines[1])).1.as_deref(), Some("Install 7.7.3"));
-        assert_eq!(firmware_card(&radio("9.0.2 r17160"), &found, Some(&lines[0])).1.as_deref(), Some("Install 9.0.2"));
+        assert_eq!(firmware_card(&id, &found, Some(&lines[1])).1.as_deref(), Some("Install 7.7.3 r16676"));
+        assert_eq!(firmware_card(&radio("9.0.2 r17160"), &found, Some(&lines[0])).1.as_deref(), Some("Install 9.0.2 r17160"));
         // before a selection: none
         assert_eq!(card_of(Kind::Apps, Some(&apps_state), false, &folder, None).action, None);
         assert_eq!(firmware_card(&id, &found, None).1, None);
@@ -4753,6 +5842,163 @@ mod tests {
         assert_eq!([1, 2, 3, 4, 5, 50].map(watch_pause), [10, 20, 40, 60, 60, 60]);
     }
 
+    /// The packages folder watched: when a change is taken up.
+    #[test]
+    fn a_change_in_the_packages_folder_is_taken_up() {
+        let file = |name: &str, size: u64| (name.to_string(), size, None);
+        let old: Stamp = vec![file("wifi.zip", 5)];
+        let new: Stamp = vec![file("kernel.zip", 7), file("wifi.zip", 5)];
+        let yes = |_: &[&str]| true;
+        // a file put there: taken up at the second look that finds the same
+        let mut l = FolderLooks::default();
+        assert_eq!([l.look(&old, old.clone(), false, yes), l.look(&old, new.clone(), false, yes), l.look(&old, new.clone(), false, yes)], [false, false, true]);
+        // a file taken away, and one replaced by another of the same name
+        let mut l = FolderLooks::default();
+        assert_eq!([l.look(&new, old.clone(), false, yes), l.look(&new, old.clone(), false, yes)], [false, true]);
+        let mut l = FolderLooks::default();
+        let other: Stamp = vec![file("wifi.zip", 6)];
+        assert_eq!([l.look(&old, other.clone(), false, yes), l.look(&old, other, false, yes)], [false, true]);
+        // known-wrong: a file that is still growing is never taken up; once it stops it is
+        let mut l = FolderLooks::default();
+        assert!((1..20).all(|n| !l.look(&old, vec![file("kernel.zip", n), file("wifi.zip", 5)], false, yes)));
+        assert!(l.look(&old, vec![file("kernel.zip", 19), file("wifi.zip", 5)], false, yes));
+        // known-wrong: nothing changed, however often it is looked at; a change that is taken back
+        let mut l = FolderLooks::default();
+        assert!((0..20).all(|_| !l.look(&old, old.clone(), false, yes)));
+        assert_eq!([l.look(&old, new.clone(), false, yes), l.look(&old, old.clone(), false, yes), l.look(&old, new.clone(), false, yes)], [false; 3]);
+        // while something is under way the change waits, and is taken up at the first look afterward
+        let mut l = FolderLooks::default();
+        assert!((0..40).all(|_| !l.look(&old, new.clone(), true, yes)));
+        assert!(l.look(&old, new.clone(), false, yes));
+        // a file that cannot be opened yet waits, only the new one is asked for, and it does not hold up the rest for ever
+        let mut l = FolderLooks::default();
+        let closed = |names: &[&str]| {
+            assert_eq!(names, ["kernel.zip"]);
+            false
+        };
+        let taken = (1..=40).find(|_| l.look(&old, new.clone(), false, closed));
+        assert_eq!(taken, Some(16));
+    }
+
+    /// A selection when the folder was listed again.
+    #[test]
+    fn a_selection_stays_when_its_package_is_still_there() {
+        let before = package_lines(Kind::Kernel, None, &folder());
+        let choice = Choice { listing: 1, line: before[1].clone() };
+        // another package came: the same item of the same file, with the new listing's number
+        let mut more = folder();
+        more.insert(0, listed(&KERNEL_INI.replace("0.1.4", "0.1.5").replace("0.1.55", "0.1.45")));
+        let lines = package_lines(Kind::Kernel, None, &more);
+        let now = carried(&choice, 2, &lines).expect("still there");
+        assert_eq!((now.listing, &now.line.path, now.line.item, &now.line.version), (2, &before[1].path, 1, &before[1].version));
+        // known-wrong: its file taken away, and the file replaced by one of another version
+        assert!(carried(&choice, 2, &[]).is_none());
+        let mut replaced = lines[3].clone();
+        assert_eq!(replaced.path, before[1].path);
+        replaced.version = "0.1.6".to_string();
+        assert!(carried(&choice, 2, &[replaced]).is_none());
+    }
+
+    /// The "Online updates" window in each of its states.
+    #[test]
+    fn the_online_updates_window() {
+        use online::{Offer, What};
+        let offer = |what: What, version: &str, new: bool| Offer { what, name: "x.zip".to_string(), version: version.to_string(), size: 1, sha256: String::new(), url: String::new(), new };
+        let list = |toolkit: bool, apps: bool| vec![offer(What::Toolkit, "1.1.70", toolkit), offer(What::Package(Kind::Wifi), "2.2.1.384_hf", false), offer(What::Package(Kind::Kernel), "1.0.9", false), offer(What::Package(Kind::Apps), "1.0.17", apps)];
+        let row = |n: &'static str, v: &str, new: bool| (n, v.to_string(), new);
+        let see = |s: &Online| online_view(s, false).unwrap();
+        // 1: a row per file, Download and Close
+        let v = see(&online_found(list(true, true), None));
+        assert_eq!(v.rows, [row("Toolkit", "1.1.70", true), row("Wi-Fi update", "2.2.1.384_hf", false), row("Kernel", "1.0.9", false), row("Apps", "1.0.17", true)]);
+        assert_eq!((v.title, v.line, v.buttons), ("Online updates", None, vec![("Download", OnlineAsk::Download), ("Close", OnlineAsk::Close)]));
+        // 2 to 4: a download with Stop; the question about a new Toolkit; packages alone
+        let v = see(&Online::Loading { name: "standaloneradioapps-1.0.17.zip".to_string(), at: 2, of: 2, part: 0.4 });
+        assert_eq!((v.line.as_deref(), v.part, v.buttons), (Some("Downloading standaloneradioapps-1.0.17.zip, 2 of 2."), Some(0.4), vec![("Stop", OnlineAsk::Stop)]));
+        let v = see(&Online::Done { toolkit: Some("1.1.70".to_string()), packages: true });
+        assert_eq!((v.title, v.line.as_deref()), ("Run the new version?", Some("Toolkit 1.1.70 is downloaded. The new packages are in your Packages folder.")));
+        assert_eq!(v.buttons, [("Run the new version", OnlineAsk::Run), ("Not now", OnlineAsk::Close)]);
+        assert_eq!(see(&Online::Done { toolkit: Some("1.1.70".to_string()), packages: false }).line.as_deref(), Some("Toolkit 1.1.70 is downloaded."));
+        assert_eq!(see(&Online::Done { toolkit: None, packages: true }).line.as_deref(), Some("The new packages are in your Packages folder."));
+        // 5 and 6: nothing new, no site; the window is not there before the button is pressed
+        assert_eq!(see(&online_found(list(false, false), None)).line.as_deref(), Some("There are no new updates."));
+        assert_eq!(see(&Online::Said(SITE_GONE)).line.as_deref(), Some("The update site is not available."));
+        assert!(online_view(&Online::Closed, false).is_none());
+        // 7: Linux, a newer Toolkit alone, and one with a new package: told of, never in the rows
+        let v = online_view(&online_found(list(true, false), None), true).unwrap();
+        assert_eq!((v.rows.len(), v.line.as_deref(), v.buttons.len()), (0, Some("Toolkit 1.1.70 is available at\ngithub.com/HieronymusFox/ue-smart-radio-toolkit"), 1));
+        let v = online_view(&online_found(list(true, true), None), true).unwrap();
+        assert!(v.rows.len() == 3 && v.line.is_some() && v.buttons.len() == 2 && v.rows.iter().all(|r| r.0 != "Toolkit"));
+        // "Not now", then the button again: the same question, not a second download; a newer one still is offered
+        assert_eq!(online_found(list(true, false), Some("1.1.70")), Online::Done { toolkit: Some("1.1.70".to_string()), packages: false });
+        assert!(matches!(online_found(list(true, false), Some("1.1.69")), Online::Offers(_)));
+        assert!(matches!(online_found(list(true, true), Some("1.1.70")), Online::Offers(l) if !l[0].new && l[3].new));
+    }
+
+    /// The PC is held awake from the first call to the last: Windows gives back what this thread had asked for.
+    #[cfg(windows)]
+    #[test]
+    fn the_pc_is_kept_awake_while_it_is_asked_for() {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn SetThreadExecutionState(flags: u32) -> u32;
+        }
+        const CONTINUOUS: u32 = 0x8000_0000;
+        let asked = |again: u32| unsafe { SetThreadExecutionState(CONTINUOUS | again) } & 3;
+        assert_eq!(asked(0), 0);
+        // the system and the screen
+        keep_awake(true);
+        assert_eq!(asked(3), 3);
+        keep_awake(true);
+        assert_eq!(asked(3), 3);
+        keep_awake(false);
+        assert_eq!(asked(0), 0);
+    }
+
+    /// The date of a backup in the record of changes, also for one of yesterday.
+    #[test]
+    fn the_record_names_the_date() {
+        assert_eq!([dated_when("2026-12-20 2039"), dated_when("2026-12-07"), dated_when("Radio")], ["20 Dec 2026, 20:39", "7 Dec 2026", "Radio"]);
+        let yesterday = chrono::Local::now().date_naive().pred_opt().unwrap().format("%Y-%m-%d 2115").to_string();
+        assert!(short_when(&yesterday).starts_with("Yesterday") && !dated_when(&yesterday).contains("Yesterday"));
+    }
+
+    /// A folder that cannot be written to is not taken as the data folder, and the window says so.
+    #[test]
+    fn a_data_folder_that_cannot_be_written_to() {
+        let picked = Path::new(CHOSEN);
+        assert_eq!(data_view(&DataState { refused: Some(picked), ..shown(DEFAULT, false, true) }), DataView { refused: Some(format!("{CHOSEN} cannot be written to. Choose another folder.")), ..default_view() });
+        // known-wrong: nothing said without it, and nothing while data is moved
+        assert_eq!(data_view(&DataState { refused: Some(picked), moving: Some(("", 0.1)), ..shown(DEFAULT, false, true) }).refused, None);
+        assert!(!can_write(&std::env::temp_dir().join("uesr no such folder")) && can_write(&std::env::temp_dir()));
+    }
+
+    /// Until when the window is drawn again by itself.
+    #[test]
+    fn a_radio_is_read_until_its_kernel_is_in() {
+        let half = Identity { states_unread: true, ..radio("9.0.2 r17160") };
+        assert!(still_reading(&Known::Reading) && still_reading(&Known::Read(Box::new(half))));
+        // known-wrong: a radio read whole, and one that is not read at all
+        assert!(!still_reading(&Known::Read(Box::new(radio("9.0.2 r17160")))) && !still_reading(&Known::NoAnswer) && !still_reading(&Known::PasswordNeeded));
+    }
+
+    /// Which radios are read again when the folder brought a new state script.
+    #[test]
+    fn the_radios_read_again_after_a_new_package() {
+        let at = |n: u8, known: Known| Row { radio: Radio { address: Ipv4Addr::new(192, 168, 1, n), hardware: [0, 4, 32, 1, 2, n], answered_discovery: false, remote_login: true, ssh_banner: String::new() }, known, password: String::new(), reads: 0 };
+        let read = || Known::Read(Box::new(radio("9.0.2 r17160")));
+        let busy = [Ipv4Addr::new(192, 168, 1, 2)];
+        assert!(read_again(&at(1, read()), &busy, None));
+        // known-wrong: a radio at work, the one the caller reads, and those that were not read
+        assert!(!read_again(&at(2, read()), &busy, None));
+        assert!(!read_again(&at(3, read()), &busy, Some(Ipv4Addr::new(192, 168, 1, 3))));
+        assert!(!read_again(&at(1, Known::PasswordNeeded), &busy, None) && !read_again(&at(1, Known::NoAnswer), &busy, None) && !read_again(&at(1, Known::Reading), &busy, None));
+        // a newer package brings another state script: the radios are read; a firmware file or the same packages do not
+        let mut more = folder();
+        more.insert(0, Listed { state_script: b"echo fits=yes; echo update=yes\n".to_vec(), ..listed(&KERNEL_INI.replace("0.1.4", "0.1.5").replace("0.1.55", "0.1.45")) });
+        assert_ne!(state_scripts(&more), state_scripts(&folder()));
+        assert_eq!(state_scripts(&folder()), state_scripts(&folder()));
+    }
+
     /// What a finished install or Remove says, from the radio read afterward.
     #[test]
     fn what_a_finished_run_says() {
@@ -4912,9 +6158,9 @@ mod tests {
         let old = radio("7.7.3 r16676");
         assert_eq!(firmware_label(&old, &[firmware_file("9.0.2 r17160", &[5])]), ("Update available".to_string(), 2));
         // known-wrong: a newer file that does not fit, a file that is not newer, no file
-        assert_eq!(firmware_label(&old, &[firmware_file("9.0.2 r17160", &[7])]), ("7.7.3".to_string(), 1));
-        assert_eq!(firmware_label(&radio("9.0.2 r17160"), &[firmware_file("9.0.2 r17160", &[5]), firmware_file("7.7.3 r16676", &[5])]), ("9.0.2".to_string(), 1));
-        assert_eq!(firmware_label(&old, &[]), ("7.7.3".to_string(), 1));
+        assert_eq!(firmware_label(&old, &[firmware_file("9.0.2 r17160", &[7])]), ("7.7.3 r16676".to_string(), 1));
+        assert_eq!(firmware_label(&radio("9.0.2 r17160"), &[firmware_file("9.0.2 r17160", &[5]), firmware_file("7.7.3 r16676", &[5])]), ("9.0.2 r17160".to_string(), 1));
+        assert_eq!(firmware_label(&old, &[]), ("7.7.3 r16676".to_string(), 1));
         // Kernel: the state's own `update` with a valid kernel package in the folder; else the kernel's number
         let ours = "Modified kernel (2.6.26.8-rt16 hf)";
         let mut id = Identity { kernel: "2.6.26.8-rt16".to_string(), kernel_build: "#2 PREEMPT RT hf Sun Dec 06 22:17 EST 2026".to_string(), ..radio("9.0.2 r17160") };
@@ -4985,7 +6231,7 @@ mod tests {
     /// The window's state for a test: the folder in use, portable mode, and whether the executable's folder can be
     /// written; the move box ticked as the window opens, nothing moving.
     fn shown<'a>(in_use: &'a str, portable: bool, writable: bool) -> DataState<'a> {
-        DataState { in_use: Path::new(in_use), default: Path::new(DEFAULT), beside: Path::new(BESIDE), portable, writable, move_data: true, moving: None, left: None }
+        DataState { in_use: Path::new(in_use), default: Path::new(DEFAULT), beside: Path::new(BESIDE), portable, writable, move_data: true, moving: None, left: None, refused: None }
     }
 
     /// The window with nothing chosen: what every other state is told apart from.
@@ -4996,6 +6242,7 @@ mod tests {
             default_line: None,
             moving: None,
             left: None,
+            refused: None,
             rows: true,
             change_enabled: true,
             use_default: false,
@@ -5098,6 +6345,71 @@ mod tests {
         let v = data_view(&shown(CHOSEN, false, true));
         assert!(v.moving.is_none() && v.left.is_none() && v.rows && v.close_enabled && v.move_enabled);
         assert_eq!(data_view(&DataState { moving: Some(("", 0.0)), left: Some(Path::new(CHOSEN)), ..shown(DEFAULT, false, true) }).left, None);
+    }
+
+    /// The arrows between the numbers point down and touch neither circle, also between the lowest cards.
+    #[test]
+    fn an_arrow_stands_between_two_numbers() {
+        let lowest = 52.0 + 2.0 * 12.0 + CARD_GAP;
+        let (from, tip) = arrow(egui::pos2(15.0, 100.0), egui::pos2(15.0, 100.0 + lowest));
+        assert!(from.y > 100.0 + STEP_RADIUS && tip.y < 100.0 + lowest - STEP_RADIUS);
+        // room for the head and as much line again
+        assert!(tip.y - from.y >= 2.0 * 9.0, "{}", tip.y - from.y);
+        assert!(STEP_ROOM >= 2.0 * STEP_RADIUS + 8.0);
+    }
+
+    /// The list's columns: at the window's least width and at its default one each has room for what stands in it, and
+    /// together with the refresh arrow they fill the list.
+    #[test]
+    fn the_columns_hold_what_stands_in_them() {
+        let needs = [0.0, 98.0, 98.0, 112.0, 112.0, 112.0, 112.0, 86.0];
+        for width in [1000.0, 1140.0, 1900.0] {
+            let (edges, end) = column_edges(width);
+            let mut left = 0.0;
+            for (i, right) in edges.into_iter().chain([end]).enumerate() {
+                assert!(right - left >= needs[i] + 4.0, "column {i} at {width}: {}", right - left);
+                left = right;
+            }
+            assert_eq!(width - end, REFRESH);
+        }
+        // known-wrong: the shares of the width used before gave the date 77 units at the default width, and the firmware 103
+        assert!(1140.0 * (1.0 - 0.88) - 60.0 < 86.0 && 1140.0 * (0.50 - 0.41) < 112.0);
+        // a small screen: still inside the list
+        assert!(column_edges(800.0).1 <= 800.0);
+    }
+
+    /// The question before the data folder is another one: its words in each way, and when data is moved at all.
+    #[test]
+    fn the_question_before_a_move() {
+        let ask = |way: Way, to: &str| MoveAsk { way, from: PathBuf::from(PORTABLE_DATA), to: PathBuf::from(to), default: PathBuf::from(DEFAULT), move_data: true, files: 424, bytes: 2_770_253_906 };
+        let off = ask(Way::PortableOff, DEFAULT);
+        assert!(off.moves());
+        assert_eq!(off.amount(), "424 files, 2.58 GB");
+        assert_eq!(off.label(), "New data folder (default)");
+        assert_eq!(off.sentences(), ["This folder will be used unless you change it.", "Press OK to turn off portable mode and move your data here (424 files, 2.58 GB)."]);
+        // another folder picked: not called the default any more
+        let other = MoveAsk { to: PathBuf::from(CHOSEN), ..off.clone() };
+        assert_eq!((other.label(), other.sentences().len()), ("New data folder", 1));
+        // on: no word of a change
+        let on = MoveAsk { from: PathBuf::from(DEFAULT), default: PathBuf::from(PORTABLE_DATA), ..ask(Way::PortableOn, PORTABLE_DATA) };
+        assert_eq!(on.label(), "New data folder");
+        assert_eq!(on.sentences(), ["In portable mode this folder is always next to the program.", "Press OK to turn on portable mode and move your data here (424 files, 2.58 GB)."]);
+        // the move box not ticked: no word of a move, and where the data stays
+        let stays = MoveAsk { move_data: false, ..off.clone() };
+        assert!(!stays.moves());
+        assert_eq!(stays.sentences()[1..], ["Press OK to turn off portable mode.".to_string(), format!("Your data stays in {PORTABLE_DATA}.")]);
+        // nothing there, or the same folder: nothing is moved and nothing said of it
+        for q in [MoveAsk { files: 0, bytes: 0, ..off.clone() }, MoveAsk { to: PathBuf::from(PORTABLE_DATA), ..off.clone() }] {
+            assert!(!q.moves() && !q.sentences().iter().any(|s| s.contains("data here") || s.contains("stays")));
+        }
+        assert_eq!(MoveAsk { files: 1, bytes: 10, ..off.clone() }.amount(), "1 file, 1 KB");
+        assert_eq!(MoveAsk { files: 2, bytes: 5 << 20, ..off }.amount(), "2 files, 5 MB");
+        // what is counted is what a move takes along: not the settings, not a file of the user's own
+        let (top, old, new) = move_scene("question");
+        let q = MoveAsk::new(Way::Folder, old, new, PathBuf::from(DEFAULT), true);
+        assert_eq!(q.files, 9);
+        assert!(q.moves());
+        let _ = std::fs::remove_dir_all(&top);
     }
 
     // ---- the move of the data, on folders of the test's own in the user's
@@ -5303,6 +6615,35 @@ mod tests {
         assert_eq!(folder_from(sh("echo /tmp/x; exit 1")), Some(None));
         assert_eq!(folder_from(sh("true")), Some(None));
         assert_eq!(folder_from(std::process::Command::new("no-such-folder-helper-program")), None);
+    }
+
+    /// A firmware file found on a radio: followed while it is not the radio's version, else taken off.
+    #[test]
+    fn a_firmware_file_left_on_a_radio() {
+        let with = |firmware: &str, file: &str| Identity { firmware: firmware.to_string(), firmware_file: file.to_string(), ..Identity::default() };
+        assert_eq!(left_file(&with("9.0.2 r17160", "")), None);
+        assert_eq!(left_file(&with("9.0.2 r17160", "baby_9.0.2_r17164.bin")), Some(LeftFile::Follow("9.0.2 r17164".to_string())));
+        assert_eq!(left_file(&with("9.0.2 r17164", "baby_9.0.2_r17164.bin")), Some(LeftFile::TakeOff));
+        assert_eq!(left_file(&with("9.0.2 r17164", firmware::LEFT)), Some(LeftFile::TakeOff));
+    }
+
+    /// What the Firmware card says and offers at each step of a copied file, and when the radio counts as at work.
+    #[test]
+    fn the_steps_of_a_copied_firmware_file() {
+        let name = "Community Firmware 9.0.2 r17164";
+        assert_eq!(copied_words(name, Copied::Sending(0.4)), ("Copying Community Firmware 9.0.2 r17164 to the radio.".to_string(), Some(0.4), true));
+        assert!(copied_words(name, Copied::Ready).0.starts_with("On the radio, navigate to: Home > Settings > Advanced > Software Update. Community Firmware 9.0.2 r17164 will appear"));
+        // the radio writes its flash: no Stop, and nothing else starts on it
+        assert_eq!((copied_words(name, Copied::Installing).1, copied_words(name, Copied::Installing).2), (None, false));
+        let at = |now: Copied, result: Option<(bool, String)>| {
+            let o = Offering { way: Offered::Copied(now), key: Instant::now(), radio: Ipv4Addr::LOCALHOST, name: name.to_string(), stage: None, result };
+            (o.at_work().is_some(), o.running())
+        };
+        assert_eq!(at(Copied::Sending(0.1), None), (true, true));
+        assert_eq!(at(Copied::Ready, None), (false, true));
+        assert_eq!(at(Copied::Installing, None), (true, true));
+        assert_eq!(at(Copied::Stopping, None), (true, true));
+        assert_eq!(at(Copied::Installing, Some((true, String::new()))), (false, false));
     }
 
     /// The packages folder counts as changed when a file is put there, taken away or written anew, and as the same

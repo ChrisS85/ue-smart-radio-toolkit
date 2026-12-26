@@ -1,10 +1,13 @@
 // restore.rs - radiolink's Restore: puts a full backup back on the radio it was taken from, while the radio runs. The parts are the firmware (the kernel and system volumes), the settings (/mnt/storage) and the apps (/mnt/sbdata); all three by default, each may be left out. A firmware volume that differs is written to a new volume, read back and switched in by one rename, one volume at a time; the backup firmware, the boot loader and volumes the backup does not have are never touched. What the radio has in the two stores is first copied to this PC. Then the radio restarts and is compared with the backup.
 use crate::apps::{Radio, SshRadio};
-use crate::backup::{md5_of, read_item, sum_command, text, verify, volume_command, Item, READ_SECONDS};
+use crate::backup::{md5_of, read_item, sum_command, text, verify, volume_command, Item, Watch, READ_SECONDS};
 use crate::{close, Identity, LinkError};
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::Ipv4Addr;
 use std::path::Path;
+
+mod board;
+use board::{with_ticks, Board};
 
 /// The usable bytes of one flash block, as UBI counts them on these radios.
 pub const LEB: u64 = 129024;
@@ -134,6 +137,14 @@ async fn run<R: Radio>(radio: &mut R, command: &str, input: Option<&[u8]>, secon
     Ok((code == Some(0), String::from_utf8_lossy(&out).to_string()))
 }
 
+/// As `run`, with the bytes of `input` counted on the board as they go out.
+async fn send<R: Radio>(radio: &mut R, command: &str, input: &[u8], seconds: u64, board: &Board<'_>) -> Result<(bool, String), String> {
+    let answer = radio.send(command, input, seconds, &|bytes| board.send_moved(bytes)).await;
+    board.send_ends();
+    let (code, out) = answer.map_err(LOST)?;
+    Ok((code == Some(0), String::from_utf8_lossy(&out).to_string()))
+}
+
 async fn state<R: Radio>(radio: &mut R) -> Result<State, String> {
     let (ok, out) = run(radio, STATE, None, 60).await?;
     if !ok && !out.contains("avail=") {
@@ -178,13 +189,19 @@ fn table(backup: &Path) -> Result<BTreeMap<String, (u64, String)>, String> {
 }
 
 /// Puts the backup in `backup` back on the radio. `hardware` is the radio's hardware address; `pc` is the folder
-/// where what the radio has now is kept (it is made here). Returns what was done, in plain words.
+/// where what the radio has now is kept (it is made here). `step` hears what is being done, how much has been copied and
+/// sent, and how far along the whole is (0 to 1). Returns what was done, in plain words.
 pub async fn restore_on<R: Radio>(radio: &mut R, backup: &Path, hardware: &str, parts: Parts, pc: &Path, step: &dyn Fn(&str, f32)) -> Result<String, String> {
+    let board = Board::new(step);
+    with_ticks(restore_told(radio, backup, hardware, parts, pc, &board), &|| board.tell()).await
+}
+
+async fn restore_told<R: Radio>(radio: &mut R, backup: &Path, hardware: &str, parts: Parts, pc: &Path, board: &Board<'_>) -> Result<String, String> {
     if !(parts.firmware || parts.settings || parts.apps) {
         return Err("nothing was chosen to put back".to_string());
     }
     // 1. the backup: whole, of this radio
-    step("Checking the backup on this PC.", 0.01);
+    board.step("Checking the backup on this PC.");
     verify(backup).map_err(|why| format!("{why}. Nothing was changed"))?;
     let summary = crate::backup::summary(backup).ok_or("this backup cannot be read. Nothing was changed")?;
     if summary.hardware_address.is_empty() || !summary.hardware_address.eq_ignore_ascii_case(hardware) {
@@ -195,7 +212,7 @@ pub async fn restore_on<R: Radio>(radio: &mut R, backup: &Path, hardware: &str, 
     let vol_file = |name: &str| files.keys().find(|f| f.strip_prefix("flash/vol_").and_then(|r| r.strip_suffix(".bin")).and_then(|r| r.split_once('_')).is_some_and(|(_, n)| n == name)).cloned();
 
     // 2. the radio: not in the middle of an update; firmware to fit the settings and apps
-    step("Looking at the radio.", 0.03);
+    board.step("Looking at the radio.");
     let s = state(radio).await?;
     if s.vols.contains_key("kernel_upg") || s.vols.contains_key("cramfs_upg") {
         return Err("a firmware update is under way on the radio. Let it finish first. Nothing was changed".to_string());
@@ -218,7 +235,7 @@ pub async fn restore_on<R: Radio>(radio: &mut R, backup: &Path, hardware: &str, 
             let file = vol_file(name).ok_or(format!("this backup has no {name} volume. Nothing was changed"))?;
             let (bytes, md5) = files[&file].clone();
             let (n, _) = s.vols.get(name).cloned().ok_or(format!("the radio has no volume named {name}. Nothing was changed"))?;
-            step(&format!("Comparing the radio's {} with the backup.", if name == "kernel" { "kernel" } else { "system" }), 0.05);
+            board.step(&format!("Comparing the radio's {} with the backup.", if name == "kernel" { "kernel" } else { "system" }));
             if volume_md5(radio, &n).await? == md5 {
                 continue;
             }
@@ -230,14 +247,36 @@ pub async fn restore_on<R: Radio>(radio: &mut R, backup: &Path, hardware: &str, 
         }
     }
 
+    // what there is to do: a store on the radio counts as big as the backup's until it has been copied
+    let size = |file: &str| files.get(file).map(|f| f.0).unwrap_or(0);
+    let stores: u64 = STORES.iter().filter(|(part, _, _)| parts.wants(part)).map(|(_, _, file)| size(file)).sum();
+    board.plan(stores, firmware.iter().map(|f| f.2).sum(), stores);
+    let of = firmware.len() + STORES.iter().filter(|(part, _, _)| parts.wants(part)).count();
+    let mut number = 0;
+
     // 4. what the radio has now in the stores, to this PC
     std::fs::create_dir_all(pc).map_err(|e| format!("the copy of the radio could not be written on this PC ({e}). Nothing was changed"))?;
     open_store(radio, parts).await.map_err(|why| format!("{why}. Nothing was changed"))?;
     for (part, mount, file) in STORES {
         if parts.wants(part) {
-            step(&format!("Copying the radio's {part} to this PC first."), 0.10);
             let item = Item { file: file.to_string(), command: tar_command(access(mount)), bytes: None };
-            let (bytes, _, _) = read_item(radio, &item, &crate::backup::Watch::quiet()).await.map_err(|why| format!("{why}. Nothing was changed"))?;
+            let watch = Watch {
+                reading: &|| {
+                    board.copy_begins(part);
+                    false
+                },
+                received: &|bytes| {
+                    board.copy_moved(bytes);
+                    false
+                },
+                checking: &|| {
+                    board.copy_checks(part);
+                    false
+                },
+                waiting: &|| false,
+            };
+            let (bytes, _, _) = read_item(radio, &item, &watch).await.map_err(|why| format!("{why}. Nothing was changed"))?;
+            board.copy_ends(size(file), bytes.len() as u64);
             std::fs::write(pc.join(file.rsplit('/').next().unwrap_or(file)), bytes).map_err(|e| format!("the copy of the radio could not be written on this PC ({e}). Nothing was changed"))?;
         }
     }
@@ -246,17 +285,20 @@ pub async fn restore_on<R: Radio>(radio: &mut R, backup: &Path, hardware: &str, 
     let mut said = Vec::new();
     for (name, file, bytes, md5) in &firmware {
         let words = if name == "kernel" { "kernel" } else { "system" };
-        step(&format!("Writing the {words} to the radio's flash."), if name == "kernel" { 0.25 } else { 0.35 });
+        number += 1;
         let data = std::fs::read(backup.join(file.replace('/', std::path::MAIN_SEPARATOR_STR))).map_err(|e| format!("{file} could not be read on this PC ({e})"))?;
         let new = format!("{name}_rst");
         let (ok, _) = run(radio, &mkvol_command(&new, *bytes), None, 120).await?;
         let n = state(radio).await?.vols.get(&new).map(|v| v.0.clone());
         let Some(n) = n.filter(|_| ok) else { return Err(format!("the radio could not make a new volume for its {words}. The {words} it has is untouched")) };
-        let (ok, _) = run(radio, &write_command(&n, data.len()), Some(&data), READ_SECONDS).await?;
+        board.send_begins(words, number, of);
+        let (ok, _) = send(radio, &write_command(&n, data.len()), &data, READ_SECONDS, board).await?;
+        board.send_checks(words, number, of);
         if !ok || volume_md5(radio, &n).await? != *md5 {
             run(radio, &rmvol_command(&new), None, 120).await?;
             return Err(format!("the {words} did not read back from the radio's flash as written (the new volume is removed). The {words} it has is untouched"));
         }
+        board.send_checked(*bytes);
         let was = format!("{name}_was");
         let (ok, _) = run(radio, &rename_command(&[(name, &was), (&new, name)]), None, 120).await?;
         if !ok || state(radio).await?.vols.get(name.as_str()).map(|v| v.0.as_str()) != Some(n.as_str()) {
@@ -277,7 +319,8 @@ pub async fn restore_on<R: Radio>(radio: &mut R, backup: &Path, hardware: &str, 
             continue;
         }
         let mount = access(mount);
-        step(&format!("Putting back the {part}."), if part == "settings" { 0.55 } else { 0.65 });
+        number += 1;
+        board.send_begins(part, number, of);
         let tar = std::fs::read(backup.join(file.replace('/', std::path::MAIN_SEPARATOR_STR))).map_err(|e| format!("{file} could not be read on this PC ({e})"))?;
         let entries = crate::tar::read(&tar).map_err(|why| format!("{file} in the backup cannot be read: {why}"))?;
         let keep: BTreeSet<String> = entries.iter().filter(|e| e.kind != crate::tar::Kind::Dir).map(|e| e.path.clone()).collect();
@@ -287,7 +330,8 @@ pub async fn restore_on<R: Radio>(radio: &mut R, backup: &Path, hardware: &str, 
             run(radio, &rm_command(mount, chunk), None, 120).await?;
         }
         removed += extra.len();
-        let (ok, _) = run(radio, &untar_command(mount), Some(&tar), 900).await?;
+        board.send_begins(part, number, of);
+        let (ok, _) = send(radio, &untar_command(mount), &tar, 900, board).await?;
         if !ok {
             return Err(format!("the radio could not unpack its {part} from the backup. Press Restore again"));
         }
@@ -295,10 +339,11 @@ pub async fn restore_on<R: Radio>(radio: &mut R, backup: &Path, hardware: &str, 
     }
 
     // 7. restart, the system set aside removed, then compared with the backup
-    step("The radio is restarting.", 0.85);
-    radio.restart(step).await.map_err(|e| format!("the radio did not come back after its restart ({e}). Everything was put back before the restart; search again"))?;
+    board.restarts();
+    radio.restart(&|words, _| board.step(words)).await.map_err(|e| format!("the radio did not come back after its restart ({e}). Everything was put back before the restart; search again"))?;
+    board.restarted();
     tidy(radio).await?;
-    step("Comparing the radio with the backup.", 0.97);
+    board.step("Comparing the radio with the backup.");
     let s = state(radio).await?;
     let mut differ = Vec::new();
     for (name, _, _, md5) in &firmware {
@@ -336,7 +381,7 @@ pub async fn restore_on<R: Radio>(radio: &mut R, backup: &Path, hardware: &str, 
 pub fn restore(address: Ipv4Addr, password: &str, expected: &Identity, backup: &Path, parts: Parts, pc: &Path, step: &dyn Fn(&str, f32)) -> Result<(String, Option<Identity>), String> {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
     runtime.block_on(async {
-        let mut radio = SshRadio { address, password: password.to_string(), expected: expected.clone(), session: None };
+        let mut radio = SshRadio { address, password: password.to_string(), expected: expected.clone(), session: None, quiet: crate::backup::QUIET };
         radio.reconnect().await.map_err(|e| format!("{e}. Nothing was changed"))?;
         let result = restore_on(&mut radio, backup, &expected.hardware_address, parts, pc, step).await;
         let mut after = None;

@@ -10,6 +10,22 @@ use std::time::{Duration, Instant};
 pub(crate) const READ_SECONDS: u64 = 1800;
 /// How often one item is read before the backup gives up on it.
 const TRIES: usize = 3;
+/// The radio may
+/// be silent for a minute; when the connection is lost all the same, it is made again, for up to three minutes, and what was
+/// being read is read again. Only when one file loses it more often than this does the backup end.
+pub(crate) const QUIET: u64 = 60;
+const BREAKS: usize = 5;
+const AGAIN: Duration = if cfg!(test) { Duration::from_millis(300) } else { Duration::from_secs(180) };
+const PAUSE: Duration = if cfg!(test) { Duration::from_millis(10) } else { Duration::from_secs(3) };
+/// Each loss since this was last asked, with where it was and how the connection ended: for the Toolkit's file of failures.
+static LOSSES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+pub fn take_losses() -> Vec<String> {
+    std::mem::take(&mut *LOSSES.lock().unwrap())
+}
+
+/// What the row says meanwhile.
+pub const RECONNECTING: &str = "The connection to the radio was lost. Connecting again.";
 /// What a backup answers when the user stopped it: nothing went wrong, and nothing is kept.
 pub const STOPPED: &str = "stopped";
 /// What a file of unknown size counts as toward the progress until it has been read.
@@ -41,7 +57,7 @@ pub(crate) struct Status<'a> {
 }
 
 /// A number of bytes as bytes, kB or MB.
-fn format_bytes(bytes: u64) -> String {
+pub(crate) fn format_bytes(bytes: u64) -> String {
     if bytes >= 1 << 20 {
         format!("{:.1} MB", bytes as f64 / (1 << 20) as f64)
     } else if bytes >= 1 << 10 {
@@ -52,7 +68,7 @@ fn format_bytes(bytes: u64) -> String {
 }
 
 /// Bytes a second as B/s, kB/s or MB/s.
-fn format_speed(bps: f64) -> String {
+pub(crate) fn format_speed(bps: f64) -> String {
     if bps >= 1_048_576.0 {
         format!("{:.1} MB/s", bps / 1_048_576.0)
     } else if bps >= 1024.0 {
@@ -63,7 +79,7 @@ fn format_speed(bps: f64) -> String {
 }
 
 /// A time as "Xs" or "Xm Ys".
-fn format_time(time: Duration) -> String {
+pub(crate) fn format_time(time: Duration) -> String {
     let s = time.as_secs();
     if s >= 60 {
         format!("{}m {}s", s / 60, s % 60)
@@ -108,11 +124,13 @@ struct Tally {
     read_time: Cell<Duration>,
     /// When the row was last told.
     shown: Cell<Option<Instant>>,
+    /// The connection is lost and not there again yet.
+    waiting: Cell<bool>,
 }
 
 impl Tally {
     fn new(began: Instant, total: u64) -> Tally {
-        Tally { began, total: Cell::new(total), done: Cell::new(0), item: Cell::new(0), reading: Cell::new(began), checking: Cell::new(None), read_bytes: Cell::new(0), read_time: Cell::new(Duration::ZERO), shown: Cell::new(None) }
+        Tally { began, total: Cell::new(total), done: Cell::new(0), item: Cell::new(0), reading: Cell::new(began), checking: Cell::new(None), read_bytes: Cell::new(0), read_time: Cell::new(Duration::ZERO), shown: Cell::new(None), waiting: Cell::new(false) }
     }
 
     /// A read of a file begins: the first, or another after a checksum that did not agree (what the read before
@@ -121,6 +139,7 @@ impl Tally {
         self.item.set(0);
         self.checking.set(None);
         self.reading.set(now);
+        self.waiting.set(false);
     }
 
     fn received(&self, bytes: u64) {
@@ -128,10 +147,23 @@ impl Tally {
         self.read_bytes.set(self.read_bytes.get() + bytes);
     }
 
+    /// The connection is lost: the time the read had taken counts, as the bytes it brought do. True the first time.
+    fn waits(&self, now: Instant) -> bool {
+        if self.waiting.replace(true) {
+            return false;
+        }
+        if self.checking.get().is_none() {
+            self.read_time.set(self.read_time.get() + now.duration_since(self.reading.get()));
+            self.reading.set(now);
+        }
+        true
+    }
+
     /// The radio begins its checksum; true the first time this is said for a read.
     fn check_begins(&self, now: Instant) -> bool {
+        let was_waiting = self.waiting.replace(false);
         if self.checking.get().is_some() {
-            return false;
+            return was_waiting;
         }
         self.read_time.set(self.read_time.get() + now.duration_since(self.reading.get()));
         self.checking.set(Some(now));
@@ -400,40 +432,68 @@ pub(crate) struct Watch<'a> {
     pub received: &'a dyn Fn(usize) -> bool,
     /// The radio takes its checksum of the item: said when that begins and at each sign of life after it.
     pub checking: &'a dyn Fn() -> bool,
+    /// The connection is lost and is being made again: said before each try.
+    pub waiting: &'a dyn Fn() -> bool,
 }
 
-impl Watch<'static> {
-    /// For a read that nobody watches and nothing stops.
-    pub(crate) fn quiet() -> Watch<'static> {
-        fn go_on() -> bool {
-            false
+/// Ends on the radio what a lost connection may have left reading there, by the command lines of `READERS`.
+fn stop_readers_command() -> String {
+    format!("for p in /proc/[0-9]*; do c=`tr '\\0' ' ' < $p/cmdline 2>/dev/null`; case \"$c\" in {READERS}) kill ${{p#/proc/}} 2>/dev/null;; esac; done; exit 0")
+}
+
+/// Makes a lost connection again: tries until the radio answers, for as long as `AGAIN`.
+async fn join_again<R: Radio>(radio: &mut R, watch: &Watch<'_>, name: &str) -> Result<(), String> {
+    let begin = Instant::now();
+    loop {
+        if (watch.waiting)() {
+            return Err(STOPPED.to_string());
         }
-        fn bytes(_: usize) -> bool {
-            false
+        let Err(why) = radio.reconnect().await else { break };
+        if begin.elapsed() > AGAIN {
+            LOSSES.lock().unwrap().push(format!("Backup: no connection to the radio for {} s: {why}", begin.elapsed().as_secs()));
+            return Err(format!("the connection to the radio was lost while reading {name} and could not be made again. The backup was not finished"));
         }
-        Watch { reading: &go_on, received: &bytes, checking: &go_on }
+        tokio::time::sleep(PAUSE).await;
     }
+    let _ = radio.exec(&stop_readers_command(), None, 30, &|_| false).await;
+    Ok(())
 }
 
 /// Reads one item until the PC's md5 and the radio's agree; the bytes, the md5 and the number of reads it took.
 /// `watch` hears how the read goes and can stop it, which answers `STOPPED`.
 pub(crate) async fn read_item<R: Radio>(radio: &mut R, item: &Item, watch: &Watch<'_>) -> Result<(Vec<u8>, String, usize), String> {
-    let lost = |e: LinkError| match e {
-        LinkError::Stopped => STOPPED.to_string(),
-        e => format!("the connection to the radio was lost while reading ({e}). The backup was not finished"),
+    let name = item.file.rsplit('/').next().unwrap_or(&item.file);
+    let mut breaks = 0;
+    // a lost connection is made again; the answer is an error only when that is not to be, or did not succeed
+    let mut lost = async |radio: &mut R, e: LinkError| -> Result<(), String> {
+        if matches!(e, LinkError::Stopped) {
+            return Err(STOPPED.to_string());
+        }
+        breaks += 1;
+        LOSSES.lock().unwrap().push(format!("Backup: the connection to the radio was lost at {name}, time {breaks}: {e}"));
+        if breaks > BREAKS {
+            return Err(format!("the connection to the radio was lost {breaks} times while reading {name}. The backup was not finished"));
+        }
+        join_again(radio, watch, name).await
     };
-    for attempt in 1..=TRIES {
+    let silent = || LinkError::Other("it ended before the radio answered".to_string());
+    let mut attempt = 0;
+    while attempt < TRIES {
         if (watch.reading)() {
             return Err(STOPPED.to_string());
         }
-        let (code, bytes) = radio.exec(&item.command, None, READ_SECONDS, watch.received).await.map_err(lost)?;
+        // no exit code: the connection ended before the radio said how its read went, so what arrived may be cut short
+        let (code, bytes) = match radio.exec(&item.command, None, READ_SECONDS, watch.received).await {
+            Ok((Some(code), bytes)) => (Some(code), bytes),
+            other => {
+                lost(radio, other.err().unwrap_or_else(silent)).await?;
+                continue;
+            }
+        };
+        attempt += 1;
         if code != Some(0) || bytes.is_empty() {
             // for whoever looks into it: the window shows none of this (a program started from a terminal does)
             eprintln!("the read of {} ended with exit code {:?} after {} bytes (read {} of {})", item.file, code, bytes.len(), attempt, TRIES);
-        }
-        // no exit code: the connection ended before the radio said how its read went, so what arrived may be cut short
-        if code.is_none() {
-            return Err(lost(LinkError::Other("it ended before the radio answered".to_string())));
         }
         if code != Some(0) || bytes.is_empty() {
             return Err(format!("the radio could not read {} (the part named {}). The backup was not finished", item.file.rsplit('/').next().unwrap_or(""), item.file));
@@ -443,7 +503,16 @@ pub(crate) async fn read_item<R: Radio>(radio: &mut R, item: &Item, watch: &Watc
             return Err(STOPPED.to_string());
         }
         // the radio prints a dot every five seconds while it reads: each is a sign of life, and a moment to stop at
-        let (code, sum) = radio.exec(&sum_command(&item.command), None, READ_SECONDS, &|_| (watch.checking)()).await.map_err(lost)?;
+        // a checksum cut off is asked for again: what has been read is here
+        let (code, sum) = loop {
+            match radio.exec(&sum_command(&item.command), None, READ_SECONDS, &|_| (watch.checking)()).await {
+                Ok((Some(code), sum)) => break (Some(code), sum),
+                other => lost(radio, other.err().unwrap_or_else(silent)).await?,
+            }
+            if (watch.checking)() {
+                return Err(STOPPED.to_string());
+            }
+        };
         if code == Some(0) && text(&sum).lines().last().and_then(|l| l.strip_prefix("md5=")) == Some(pc.as_str()) {
             return Ok((bytes, pc, attempt));
         }
@@ -518,6 +587,13 @@ pub async fn backup_on<R: Radio>(radio: &mut R, id: &Identity, folder: &Path, wh
                 show(tally.check_begins(Instant::now()));
                 stopped()
             },
+            waiting: &|| {
+                let now = Instant::now();
+                if tally.waits(now) {
+                    step(RECONNECTING, (0.02 + 0.96 * tally.part(now)) as f32);
+                }
+                stopped()
+            },
         };
         let (bytes, md5, reads) = match read_item(radio, item, &watch).await {
             Ok(r) => r,
@@ -584,7 +660,7 @@ pub fn verify(backup: &Path) -> Result<usize, String> {
 pub fn backup(address: Ipv4Addr, password: &str, expected: &Identity, data: &Path, when: &str, step: &dyn Fn(&str, f32), stopped: &dyn Fn() -> bool) -> Result<PathBuf, String> {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
     runtime.block_on(async {
-        let mut radio = SshRadio { address, password: password.to_string(), expected: expected.clone(), session: None };
+        let mut radio = SshRadio { address, password: password.to_string(), expected: expected.clone(), session: None, quiet: QUIET };
         radio.reconnect().await.map_err(|e| format!("{e}. Nothing was read"))?;
         let result = backup_on(&mut radio, expected, &folder_for(data, &expected.hardware_address), when, step, stopped).await;
         // the second mount of the writable layer, when the settings were read, is let go of on every way out. A
@@ -605,7 +681,7 @@ pub fn left_on_radio(address: Ipv4Addr, password: &str, expected: &Identity) -> 
     let look = format!("grep \" {STORE_DIR} \" /proc/mounts; ls -d /tmp/.tk_bv* {STORE_DIR} 2>/dev/null; ps | grep -E \"nanddump|md5sum|dd if=|tar cf\" | grep -v grep; true");
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
     runtime.block_on(async {
-        let mut radio = SshRadio { address, password: password.to_string(), expected: expected.clone(), session: None };
+        let mut radio = SshRadio { address, password: password.to_string(), expected: expected.clone(), session: None, quiet: QUIET };
         radio.reconnect().await.map_err(|e| e.to_string())?;
         let answer = radio.exec(&look, None, 30, &|_| false).await.map_err(|e| e.to_string());
         if let Some(s) = radio.session.take() {
@@ -631,6 +707,11 @@ mod tests {
         flicker: Option<(String, usize)>,
         wrong_sum: Option<String>,
         reads: usize,
+        /// The connection breaks in the middle of these commands (the first is 1), and is refused this many times after each.
+        cuts: Vec<usize>,
+        away: usize,
+        refused: usize,
+        dead: bool,
     }
 
     impl Fake {
@@ -640,7 +721,7 @@ mod tests {
             for (n, item) in items(LAYOUT_OUT).unwrap().iter().enumerate() {
                 answers.insert(item.command.clone(), vec![n as u8 + 1; 1000 + n]);
             }
-            Fake { answers, flicker: None, wrong_sum: None, reads: 0 }
+            Fake { answers, flicker: None, wrong_sum: None, reads: 0, cuts: Vec::new(), away: 0, refused: 0, dead: false }
         }
     }
 
@@ -649,6 +730,12 @@ mod tests {
             String::new()
         }
         async fn exec(&mut self, command: &str, _input: Option<&[u8]>, _seconds: u64, progress: &dyn Fn(usize) -> bool) -> Result<(Option<u32>, Vec<u8>), LinkError> {
+            if self.dead {
+                return Err(LinkError::Other("not connected".to_string()));
+            }
+            if command == stop_readers_command() {
+                return Ok((Some(0), Vec::new()));
+            }
             self.reads += 1;
             let summed = command.strip_prefix("( while :; do echo .; sleep 5; done ) & T=$!; S=`{ ").and_then(|c| c.strip_suffix("; } | md5sum | cut -c1-32`; kill $T 2>/dev/null; wait $T 2>/dev/null; echo; echo \"md5=$S\""));
             let inner = summed.unwrap_or(command);
@@ -670,10 +757,21 @@ mod tests {
                 if progress(packet.len()) {
                     return Err(LinkError::Stopped);
                 }
+                if self.cuts.contains(&self.reads) {
+                    self.dead = true;
+                    self.refused = 0;
+                    // in turn the two ways a connection ends: with an error, and without an exit code
+                    return if self.reads % 2 == 0 { Err(LinkError::Other("the radio stopped answering".to_string())) } else { Ok((None, packet.to_vec())) };
+                }
             }
             Ok((Some(0), out))
         }
         async fn reconnect(&mut self) -> Result<(), LinkError> {
+            if self.refused < self.away {
+                self.refused += 1;
+                return Err(LinkError::NoAnswer("no answer in 30 seconds".to_string()));
+            }
+            self.dead = false;
             Ok(())
         }
         async fn restart(&mut self, _step: &dyn Fn(&str, f32)) -> Result<(), LinkError> {
@@ -801,6 +899,53 @@ mod tests {
         // the layout's two packets and once after it; then eight files, each asked about at its start, at its two
         // packets, at the checksum's start and at the checksum's two packets
         assert_eq!(finished_at, Some(3 + 8 * 6));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A lost connection: wherever it breaks, in a read or in a checksum, the backup goes on and is whole.
+    #[test]
+    fn a_backup_goes_on_after_a_lost_connection() {
+        let dir = work("lost");
+        let whole = |fake: &mut Fake| {
+            let _ = std::fs::remove_dir_all(&dir);
+            run(fake, &dir).map(|d| verify(&d).unwrap())
+        };
+        assert_eq!(whole(&mut Fake::new()), Ok(8));
+        // the layout is command 1, then a read and a checksum for each of the eight files; each cut costs one command more
+        for cut in 2..=17 {
+            let mut fake = Fake { cuts: vec![cut], away: 3, ..Fake::new() };
+            assert_eq!((whole(&mut fake), fake.reads), (Ok(8), 18), "cut in command {cut}");
+        }
+        // several, one of them in the read that repeats another
+        let mut fake = Fake { cuts: vec![2, 3, 6, 9, 12, 20], away: 1, ..Fake::new() };
+        assert_eq!((whole(&mut fake), fake.reads), (Ok(8), 23));
+        // known-wrong: the radio stays away; one file that loses the connection again and again; nothing is left behind
+        let why = whole(&mut Fake { cuts: vec![6], away: usize::MAX, ..Fake::new() }).unwrap_err();
+        assert_eq!(why, "the connection to the radio was lost while reading mtd1_ubi.bin and could not be made again. The backup was not finished");
+        assert!(take_losses().iter().any(|l| l.starts_with("Backup: the connection to the radio was lost at mtd1_ubi.bin, time 1: ")));
+        let why = whole(&mut Fake { cuts: (2..100).collect(), ..Fake::new() }).unwrap_err();
+        assert_eq!(why, "the connection to the radio was lost 6 times while reading mtd0_redboot.bin. The backup was not finished");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The row says that the connection is made again, once for each loss, and a Stop ends that too.
+    #[test]
+    fn a_lost_connection_is_told_and_can_be_stopped() {
+        let dir = work("lost_told");
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let told = std::cell::RefCell::new(Vec::new());
+        let mut fake = Fake { cuts: vec![6, 9], away: 4, ..Fake::new() };
+        runtime.block_on(backup_on(&mut fake, &Identity::default(), &dir, "2026-12-03 2041", &|text, part| told.borrow_mut().push((text.to_string(), part)), &|| false)).unwrap();
+        let told = told.into_inner();
+        assert_eq!(told.iter().filter(|(t, _)| t == RECONNECTING).count(), 2);
+        assert!(told.iter().all(|(_, p)| (0.0..=1.0).contains(p)) && !told.last().unwrap().0.contains("lost"));
+        let _ = std::fs::remove_dir_all(&dir);
+        let lost = Cell::new(false);
+        let mut fake = Fake { cuts: vec![6], away: usize::MAX, ..Fake::new() };
+        let result = runtime.block_on(backup_on(&mut fake, &Identity::default(), &dir, "2026-12-03 2041", &|text, _| lost.set(text == RECONNECTING), &|| lost.get()));
+        assert_eq!(result, Err(STOPPED.to_string()));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

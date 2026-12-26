@@ -9,6 +9,8 @@ use std::time::Duration;
 
 /// Where a firmware file goes on the radio: the apps volume, which has the room and keeps it over a restart.
 const DIR: &str = "/mnt/sbdata/.toolkit_firmware";
+/// `Identity::firmware_file` when the link is there but no whole file shows behind it.
+pub const LEFT: &str = "left";
 /// The folder the radio's own Software Update menu looks in (every folder under /media): a link to DIR.
 const LINK: &str = "/media/toolkit";
 
@@ -34,16 +36,27 @@ pub struct Image {
 }
 
 impl Image {
-    /// "Community Firmware 9.0.2", "Logitech firmware 7.7.3" (Logitech's last Squeezebox release) or "UE Smart Radio
+    /// "Community Firmware 9.0.2 r17164", "Logitech firmware 7.7.3 r16676" (Logitech's last Squeezebox release) or "UE Smart Radio
     /// firmware 10.0.0" (Logitech's own UE line, 10.x, built 2012 to 2014).
     pub fn name(&self) -> String {
-        let number = self.version.split_whitespace().next().unwrap_or("");
-        let major: u32 = number.split('.').next().and_then(|m| m.parse().ok()).unwrap_or(0);
-        match major {
-            10.. => format!("UE Smart Radio firmware {}", number),
-            8 | 9 => format!("Community Firmware {}", number),
-            _ => format!("Logitech firmware {}", number),
+        name_of(&self.version)
+    }
+
+    /// Whether the radio's flash can take this firmware, and if not, why, as a whole plain sentence. The radio's own
+    /// updater does not ask: it finds out after the download, when the second firmware is gone already.
+    pub fn room_on(&self, flash: &Flash) -> Result<(), String> {
+        if flash.new_numbers().iter().any(|n| *n > LAST_NUMBER && !flash.files.contains(n)) {
+            return Err("The radio contains too many flash partitions for a firmware update. Nothing was changed.".to_string());
         }
+        if let (Some(free), Some(block)) = (flash.free, flash.block.filter(|b| *b > 0)) {
+            let need = self.kernel_size.div_ceil(block) + self.root_size.div_ceil(block);
+            let free = free + flash.volumes.iter().filter(|(n, _)| flash.replaced(n)).map(|(_, b)| b).sum::<u64>();
+            if need > free {
+                let mb = |blocks: u64| blocks * block / 1_048_576;
+                return Err(format!("The radio does not have enough free space. {} MB is required, {} MB is free.", (need * block).div_ceil(1_048_576), mb(free)));
+            }
+        }
+        Ok(())
     }
 
     /// Whether the image is made for this radio, and if not, why, as a whole plain sentence.
@@ -55,6 +68,74 @@ impl Image {
             Some(r) if self.revisions.contains(&r) => Ok(()),
             _ => Err("This firmware is not made for this version of the radio.".to_string()),
         }
+    }
+}
+
+/// The name of a firmware version, with its build: "Community Firmware 9.0.2 r17164" for "9.0.2 r17164".
+pub fn name_of(version: &str) -> String {
+    let version = version.trim();
+    let major: u32 = version.split('.').next().and_then(|m| m.parse().ok()).unwrap_or(0);
+    match major {
+        10.. => format!("UE Smart Radio firmware {}", version),
+        8 | 9 => format!("Community Firmware {}", version),
+        _ => format!("Logitech firmware {}", version),
+    }
+}
+
+/// What is said of an update the radio did not take; `before` is the firmware it has.
+fn not_installed(before: &str) -> String {
+    format!("The firmware was not installed. The radio still has {}.", name_of(before))
+}
+
+const NO_FIRMWARE: &str = "No new firmware after 15 minutes. Check the radio's screen. If it shows an error, it kept its old firmware.";
+
+/// The highest partition number the radio's updater can open: the radio's rules for device files (85-mtd.rules) make
+/// /dev/mtd/N for one digit only.
+const LAST_NUMBER: u32 = 9;
+
+/// A radio's flash as a firmware update finds it, read from the radio: nothing is taken for granted about which
+/// partitions there are. What could not be read is empty, and is then not judged.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Flash {
+    /// Every partition: its number and its name.
+    pub partitions: Vec<(u32, String)>,
+    /// The numbers that have a device file.
+    pub files: Vec<u32>,
+    /// The volume the radio started from: "cramfs", or "cramfs_bak" when it runs its second firmware.
+    pub started_from: String,
+    pub free: Option<u64>,
+    pub block: Option<u64>,
+    /// Each volume's blocks.
+    pub volumes: Vec<(String, u64)>,
+}
+
+impl Flash {
+    pub(crate) fn from_lines(get: &dyn Fn(&str) -> String) -> Flash {
+        let list = |key: &str| get(key).split(',').filter_map(|e| e.split_once(':')).map(|(a, b)| (a.trim().to_string(), b.trim().trim_matches('"').to_string())).collect::<Vec<_>>();
+        Flash {
+            partitions: list("mtd").into_iter().filter_map(|(d, n)| Some((d.strip_prefix("mtd")?.parse().ok()?, n))).collect(),
+            files: get("mtd_files").split_whitespace().filter_map(|f| f.parse().ok()).collect(),
+            started_from: get("started_from"),
+            free: get("flash_free").parse().ok(),
+            block: get("flash_block").parse().ok(),
+            volumes: list("volumes").into_iter().filter_map(|(n, b)| Some((n, b.parse().ok()?))).collect(),
+        }
+    }
+
+    /// Whether the radio's updater removes this volume before it makes its own: the firmware the radio did not start
+    /// from, and what an update that failed left.
+    fn replaced(&self, name: &str) -> bool {
+        let second = if self.started_from == "cramfs_bak" { ["kernel", "cramfs"] } else { ["kernel_bak", "cramfs_bak"] };
+        second.contains(&name) || ["kernel_upg", "cramfs_upg"].contains(&name)
+    }
+
+    /// The numbers the new firmware's two volumes get: the lowest that are free then, as the radio's kernel gives them.
+    fn new_numbers(&self) -> Vec<u32> {
+        if self.partitions.is_empty() {
+            return Vec::new();
+        }
+        let kept: Vec<u32> = self.partitions.iter().filter(|(_, n)| !self.replaced(n)).map(|(i, _)| *i).collect();
+        (0..).filter(|n| !kept.contains(n)).take(2).collect()
     }
 }
 
@@ -176,7 +257,7 @@ pub fn open(path: &Path) -> Result<Image, String> {
 #[derive(Clone, Debug)]
 pub struct Found {
     pub path: std::path::PathBuf,
-    /// "Community Firmware 9.0.2", as `Image::name` gives it.
+    /// "Community Firmware 9.0.2 r17164", as `Image::name` gives it.
     pub name: String,
     /// The first line of jive.version, for example "9.0.2 r17160".
     pub version: String,
@@ -216,8 +297,286 @@ impl Image {
     }
 }
 
-/// Writes `data` to the standard input of one command on the radio, telling `progress` how far it is (0 to 1).
-async fn put(session: &Session, command: &str, data: &[u8], progress: &dyn Fn(f32)) -> Result<bool, LinkError> {
+/// "9.0.2 r17164" from the name of a file on the radio, "baby_9.0.2_r17164.bin"; none for another name.
+pub fn version_of(file: &str) -> Option<String> {
+    let mut parts = file.strip_suffix(".bin")?.split('_').skip(1);
+    let (number, build) = (parts.next()?, parts.next()?);
+    (parts.next().is_none() && number.starts_with(|c: char| c.is_ascii_digit()) && build.starts_with('r')).then(|| format!("{number} {build}"))
+}
+
+// ---- The commands for the file on the radio. `root` is empty; the tests give a folder that stands for the radio's /.
+
+/// Makes the folder and the link, an earlier file taken off, and prints the KB free there; 3 when the apps volume is
+/// not mounted (the folder would then be made in the small writable layer).
+fn ready_command(root: &str) -> String {
+    format!("grep -q ' {root}/mnt/sbdata ' {root}/proc/mounts || exit 3; mkdir -p {root}{DIR} {root}/media && rm -f {root}{DIR}/* {root}{LINK} && ln -s {root}{DIR} {root}{LINK} && df -k {root}{DIR} | tail -n 1 | awk '{{print $4}}'")
+}
+
+/// Takes the file, its folder and the link off. After a firmware update the apps volume is not mounted: it is mounted
+/// for this and unmounted again, only on firmware whose own driver may do that (the sign the apps' start looks for
+/// too). The link goes last: while it is there, a later reading of the radio still finds what was left.
+fn clean_command(root: &str) -> String {
+    format!(
+        "V={root}/mnt/sbdata; ON=; if ! grep -q \" $V \" {root}/proc/mounts && cat {root}/sys/class/ubi/ubi0_*/name 2>/dev/null | grep -q '^sbdata$'; then \
+         [ -d {root}/sys/class/bdi/ubifs_0_2 ] || exit 4; mkdir -p $V; mount -t ubifs ubi0:sbdata $V || exit 4; ON=1; fi; \
+         rm -f {root}{DIR}/*; [ ! -d {root}{DIR} ] || rmdir {root}{DIR}; C=$?; sync; [ -z \"$ON\" ] || umount $V; \
+         [ $C = 0 ] || exit 5; rm -f {root}{LINK}; sync; exit 0"
+    )
+}
+
+/// What the watching asks of the radio every few seconds: who it is, what it runs, and the volumes of an install.
+fn poll_command(root: &str) -> String {
+    format!(
+        "echo \"hw=`cat {root}/sys/class/net/eth1/address 2>/dev/null`\"; echo \"firmware=`head -n 1 {root}/etc/squeezeos.version`\"; \
+         echo \"boot=`cat {root}/proc/sys/kernel/random/boot_id 2>/dev/null`\"; \
+         echo \"upg=`cat {root}/sys/class/ubi/ubi0_*/name 2>/dev/null | grep _upg | sort | tr '\\n' ' '`\"; \
+         echo \"failed=`grep 'Upgrade failed' {root}/var/log/messages 2>/dev/null | tail -n 1`\"; \
+         echo \"up=`cut -d. -f1 {root}/proc/uptime 2>/dev/null`\"; \
+         W=; [ -e {root}/etc/ar6000.custom ] && W=old && grep -q restart_once {root}/etc/ar6000/guard.sh 2>/dev/null && W=once; echo \"wifi=$W\"; \
+         echo \"guard=`head -n 1 {root}/tmp/ar6000.guard 2>/dev/null`\""
+    )
+}
+
+#[derive(Debug, Default, Clone, PartialEq)]
+struct Poll {
+    hw: String,
+    firmware: String,
+    /// Changes at every start of the radio.
+    boot: String,
+    /// The spare volumes the radio's updater writes to; an update that failed leaves them.
+    upg: String,
+    /// The last line of the radio's log that says an update failed, with its time; empty when there is none.
+    failed: String,
+    /// The seconds since the radio's start.
+    up: u64,
+    /// The Wi-Fi package: "once" when it restarts the radio by itself after a firmware update, "old" when it waits for
+    /// a restart, empty when there is none (or it is switched off).
+    wifi: String,
+    /// What that package found at this start (/tmp/ar6000.guard).
+    guard: String,
+}
+
+/// What is still to come once the radio runs the new firmware.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum After {
+    Nothing,
+    /// The radio is still starting, or restarts once more by itself.
+    Wait,
+    /// The Wi-Fi package is used again after a restart, which nobody makes by itself.
+    Restart,
+}
+
+/// How long after its start a radio is taken as started: its interface is up by then.
+const STARTED: u64 = 60;
+
+fn after(p: &Poll) -> After {
+    let next = p.guard.starts_with("returns at the next restart") || p.guard.contains("shows after the next restart");
+    match p.wifi.as_str() {
+        "once" if next || p.guard.is_empty() => After::Wait,
+        _ if p.up < STARTED => After::Wait,
+        "old" if next => After::Restart,
+        _ => After::Nothing,
+    }
+}
+
+/// Reads what `poll_command` prints; none when it is not that.
+fn poll_of(text: &str) -> Option<Poll> {
+    let get = |key: &str| text.lines().find_map(|l| l.strip_prefix(key)).map(|v| v.trim().to_string());
+    let p = Poll { hw: get("hw=")?, firmware: get("firmware=")?, boot: get("boot=")?, upg: get("upg=")?, failed: get("failed=").unwrap_or_default(), up: get("up=").and_then(|u| u.parse().ok()).unwrap_or(STARTED), wifi: get("wifi=").unwrap_or_default(), guard: get("guard=").unwrap_or_default() };
+    (!p.hw.is_empty() && !p.firmware.is_empty()).then_some(p)
+}
+
+/// Whether the updater has begun since the last look: it first removes what an earlier update left, then makes its
+/// volumes. Volumes that were there at the first look and have not changed are an earlier update's.
+fn begun(last: Option<&Poll>, now: &Poll) -> bool {
+    last.is_some_and(|l| l.upg != now.upg && !now.upg.is_empty())
+}
+
+/// Whether the radio has given up on an update since `first`: its log has a new line about it.
+fn refused(first: &Poll, now: &Poll) -> bool {
+    !now.failed.is_empty() && now.failed != first.failed
+}
+
+/// Whether the radio now runs `version` through this install. Installing the version it already had shows only by the
+/// restart after the writing (`began` holds the start it was written in).
+fn installed(before: &str, version: &str, began: Option<&str>, now: &Poll) -> bool {
+    now.firmware == version.trim() && (before.trim() != version.trim() || began.is_some_and(|b| b != now.boot))
+}
+
+/// Between two questions whether the watching goes on; every fourth time the radio is looked at.
+const PACE: Duration = if cfg!(test) { Duration::from_millis(20) } else { Duration::from_secs(1) };
+
+/// How a firmware file on the radio gets on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Watched {
+    /// The radio lists it; nobody has started it.
+    Ready,
+    /// The radio's own updater is writing it.
+    Installing,
+    /// The radio runs it, and is still starting or restarts once more.
+    Finishing,
+    /// The radio has not been on the network for longer than its restarts take.
+    Lost,
+}
+
+/// Contact with the radio during an update. A Wi-Fi package before 2.2.1.384_hf leaves the radio on the firmware's own
+/// driver after an update, until somebody restarts it; that driver does not join every network.
+struct Contact {
+    lost: Option<std::time::Instant>,
+    told: bool,
+    /// How long the whole update may take.
+    limit: Duration,
+}
+
+/// How long a radio is away before that is told: it is on the network while it writes the firmware, so it is restarting
+/// by then. The first for a Wi-Fi package that waits for a restart, the second for a radio that comes back by itself.
+const AWAY: [Duration; 2] = if cfg!(test) { [Duration::from_millis(300), Duration::from_secs(8)] } else { [Duration::from_secs(20), Duration::from_secs(8 * 60)] };
+
+impl Contact {
+    fn new() -> Contact {
+        Contact { lost: None, told: false, limit: Duration::from_secs(15 * 60) }
+    }
+
+    /// No answer; `installing`: the update has begun. True when it is to be told, once.
+    fn none(&mut self, first: Option<&Poll>, installing: bool) -> bool {
+        let from = *self.lost.get_or_insert_with(std::time::Instant::now);
+        let away = AWAY[if first.is_some_and(|p| p.wifi == "old") { 0 } else { 1 }];
+        let now = installing && !self.told && from.elapsed() > away;
+        if now {
+            self.told = true;
+            // the user may be away from the radio
+            self.limit = Duration::from_secs(60 * 60);
+        }
+        now
+    }
+
+    /// An answer. True when the radio had been told of as lost.
+    fn back(&mut self) -> bool {
+        self.lost = None;
+        std::mem::take(&mut self.told)
+    }
+}
+
+/// How the following of a firmware ended.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Ended {
+    /// `go` said no.
+    Stopped,
+    /// The radio runs the new firmware and has made its last restart.
+    Installed,
+    /// The radio runs the new firmware; its Wi-Fi package is used again after one more restart.
+    RestartNeeded,
+}
+
+/// How long the last restart is waited for after the radio was first seen with the new firmware.
+const LAST_RESTART: Duration = Duration::from_secs(6 * 60);
+
+/// The end of an update once the radio runs the new firmware: none while there is something to wait for. `seen` holds
+/// when it was first seen.
+fn finished(poll: &Poll, seen: &mut Option<std::time::Instant>) -> Option<Ended> {
+    let first = *seen.get_or_insert_with(std::time::Instant::now);
+    match after(poll) {
+        After::Nothing => Some(Ended::Installed),
+        After::Restart => Some(Ended::RestartNeeded),
+        After::Wait if first.elapsed() > LAST_RESTART => Some(Ended::Installed),
+        After::Wait => None,
+    }
+}
+
+/// Follows a firmware file that was copied to the radio until the radio runs it, and then takes the file off. `before`
+/// is the firmware the radio had. `tell` hears each change; `go` is asked about once a second and its false ends the watching. Over once the radio
+/// runs `version`, has made its last restart and the file is off. No time limit until the install has begun, then 15 minutes. Blocks; call it from a
+/// worker thread.
+pub fn watch(address: Ipv4Addr, password: &str, hardware: &str, before: &str, version: &str, tell: &dyn Fn(Watched), go: &dyn Fn() -> bool) -> Result<Ended, String> {
+    block(async {
+        let mut session: Option<Session> = None;
+        let mut last: Option<Poll> = None;
+        let mut first: Option<Poll> = None;
+        let mut since: Option<std::time::Instant> = None;
+        let mut began: Option<String> = None;
+        // the file is off, or the radio has run the new firmware for a while and it could not be taken off
+        let mut tries = 0;
+        let mut seen = None;
+        let mut contact = Contact::new();
+        loop {
+            for _ in 0..4 {
+                if !go() {
+                    if let Some(s) = session {
+                        close(s).await;
+                    }
+                    return Ok(Ended::Stopped);
+                }
+                tokio::time::sleep(PACE).await;
+            }
+            if since.is_some_and(|s| s.elapsed() > contact.limit) {
+                return Err(NO_FIRMWARE.to_string());
+            }
+            if session.is_none() {
+                session = tokio::time::timeout(Duration::from_secs(40), login(address, password)).await.ok().and_then(|s| s.ok());
+            }
+            let Some(s) = &session else {
+                if contact.none(first.as_ref(), since.is_some()) {
+                    tell(Watched::Lost);
+                }
+                continue;
+            };
+            let poll = match exec(s, &poll_command(""), None, 15, &|_| false).await {
+                Ok((_, out)) => poll_of(&String::from_utf8_lossy(&out)),
+                Err(_) => {
+                    session = None;
+                    if contact.none(first.as_ref(), since.is_some()) {
+                        tell(Watched::Lost);
+                    }
+                    continue;
+                }
+            };
+            // another radio at this address, or an answer cut short: nothing is done on it
+            let Some(poll) = poll.filter(|p| p.hw.eq_ignore_ascii_case(hardware)) else { continue };
+            if contact.back() {
+                tell(Watched::Installing);
+            }
+            if installed(before, version, began.as_deref(), &poll) {
+                // the file stays until the last restart: nothing is mounted for it while the radio goes down
+                let Some(end) = finished(&poll, &mut seen) else {
+                    tell(Watched::Finishing);
+                    continue;
+                };
+                let done = matches!(exec(s, &clean_command(""), None, 60, &|_| false).await, Ok((Some(0), _)));
+                tries += 1;
+                if done || tries >= 20 {
+                    if let Some(s) = session {
+                        close(s).await;
+                    }
+                    return Ok(end);
+                }
+                if !done {
+                    session = None;
+                }
+                continue;
+            }
+            // the radio gave the update up: the file goes, so that nobody starts it again without looking here
+            if refused(first.get_or_insert_with(|| poll.clone()), &poll) {
+                let _ = exec(s, &clean_command(""), None, 60, &|_| false).await;
+                if let Some(s) = session {
+                    close(s).await;
+                }
+                return Err(not_installed(&poll.firmware));
+            }
+            if since.is_none() && begun(last.as_ref(), &poll) {
+                since = Some(std::time::Instant::now());
+                began = Some(poll.boot.clone());
+                tell(Watched::Installing);
+            } else if last.is_none() && since.is_none() {
+                tell(Watched::Ready);
+            }
+            last = Some(poll);
+        }
+    })
+}
+
+/// Writes `data` to the standard input of one command on the radio, telling `progress` how far it is (0 to 1); when
+/// that answers false the sending ends (`LinkError::Stopped`).
+async fn put(session: &Session, command: &str, data: &[u8], progress: &dyn Fn(f32) -> bool) -> Result<bool, LinkError> {
     let other = |e: russh::Error| LinkError::Other(e.to_string());
     let mut channel = session.channel_open_session().await.map_err(other)?;
     channel.exec(true, command).await.map_err(other)?;
@@ -226,7 +585,10 @@ async fn put(session: &Session, command: &str, data: &[u8], progress: &dyn Fn(f3
         let step = tokio::time::timeout(Duration::from_secs(60), channel.data(chunk)).await;
         step.map_err(|_| LinkError::Other("the radio stopped answering".to_string()))?.map_err(other)?;
         sent += chunk.len();
-        progress(sent as f32 / data.len() as f32);
+        if !progress(sent as f32 / data.len() as f32) {
+            let _ = channel.close().await;
+            return Err(LinkError::Stopped);
+        }
     }
     channel.eof().await.map_err(other)?;
     let mut code = None;
@@ -238,29 +600,39 @@ async fn put(session: &Session, command: &str, data: &[u8], progress: &dyn Fn(f3
     Ok(code == Some(0))
 }
 
-async fn send_async(address: Ipv4Addr, password: &str, expected: &Identity, image: &Image, progress: &dyn Fn(f32)) -> Result<Identity, String> {
+async fn send_async(address: Ipv4Addr, password: &str, expected: &Identity, image: &Image, progress: &dyn Fn(f32) -> bool) -> Result<Identity, String> {
     let plain = |e: LinkError| format!("That did not work: {}.", e);
     image.fits(expected)?;
-    let name = image.radio_name().ok_or("This firmware file does not say which build it is, so the radio would not list it.")?;
+    let name = image.radio_name().ok_or("This firmware file has no build number and can't be installed.")?;
     let session = login(address, password).await.map_err(plain)?;
     let now = read_identity(&session).await.map_err(plain)?;
     if now.hardware_address.is_empty() || now.hardware_address != expected.hardware_address {
         return Err("Another radio answers at this address now. Search again.".to_string());
     }
     // an earlier file goes first; then the room is read
-    let ready = format!("mkdir -p {DIR} /media && rm -f {DIR}/* && rm -f {LINK} && ln -s {DIR} {LINK} && df -k {DIR} | tail -n 1 | awk '{{print $4}}'");
-    let (code, out) = exec(&session, &ready, None, 30, &|_| false).await.map_err(plain)?;
+    let (code, out) = exec(&session, &ready_command(""), None, 30, &|_| false).await.map_err(plain)?;
+    if code == Some(3) {
+        return Err("The apps are not running on this radio. Restart the radio and try again.".to_string());
+    }
     let free_kb: u64 = String::from_utf8_lossy(&out).trim().parse().unwrap_or(0);
     let need_kb = image.size / 1024 + 4096;
     if code != Some(0) || free_kb < need_kb {
-        return Err(format!("The radio does not have room for this file. It needs {} MB free for apps and has {} MB.", need_kb / 1024 + 1, free_kb / 1024));
+        let _ = exec(&session, &clean_command(""), None, 60, &|_| false).await;
+        return Err(format!("The radio does not have enough free space. {} MB is required, {} MB is free.", need_kb / 1024 + 1, free_kb / 1024));
     }
-    let sent = put(&session, &format!("cat > {DIR}/{name}.part"), &image.data, progress).await.map_err(plain)?;
+    let sent = match put(&session, &format!("cat > {DIR}/{name}.part"), &image.data, progress).await {
+        Ok(sent) => sent,
+        Err(e) => {
+            // stopped, or the connection broke: what arrived goes, when the radio still answers
+            let _ = exec(&session, &clean_command(""), None, 60, &|_| false).await;
+            return Err(plain(e));
+        }
+    };
     let (_, out) = exec(&session, &format!("md5sum {DIR}/{name}.part | cut -c1-32"), None, 120, &|_| false).await.map_err(plain)?;
     let same = String::from_utf8_lossy(&out).trim() == format!("{:x}", md5::compute(&image.data[..]));
     if !sent || !same {
-        let _ = exec(&session, &format!("rm -f {DIR}/* {LINK}"), None, 30, &|_| false).await;
-        return Err("The file did not arrive on the radio in one piece, so it was taken off again. Try once more.".to_string());
+        let _ = exec(&session, &clean_command(""), None, 60, &|_| false).await;
+        return Err("The file was not copied correctly. Try again.".to_string());
     }
     exec(&session, &format!("mv {DIR}/{name}.part {DIR}/{name} && sync"), None, 60, &|_| false).await.map_err(plain)?;
     let after = read_identity(&session).await.map_err(plain)?;
@@ -271,7 +643,11 @@ async fn send_async(address: Ipv4Addr, password: &str, expected: &Identity, imag
 async fn take_off_async(address: Ipv4Addr, password: &str) -> Result<Identity, String> {
     let plain = |e: LinkError| format!("That did not work: {}.", e);
     let session = login(address, password).await.map_err(plain)?;
-    exec(&session, &format!("rm -f {DIR}/* {LINK}; rmdir {DIR} 2>/dev/null; sync; exit 0"), None, 60, &|_| false).await.map_err(plain)?;
+    let (code, _) = exec(&session, &clean_command(""), None, 60, &|_| false).await.map_err(plain)?;
+    if code != Some(0) {
+        close(session).await;
+        return Err("The firmware file could not be removed from the radio. Try again.".to_string());
+    }
     let after = read_identity(&session).await.map_err(plain)?;
     close(session).await;
     Ok(after)
@@ -282,10 +658,83 @@ fn block<T>(work: impl std::future::Future<Output = Result<T, String>>) -> Resul
     runtime.block_on(work)
 }
 
+/// Follows a firmware the radio downloads from this PC until the radio runs `version` and has made its last restart; the
+/// error is a whole plain sentence, also when the radio gave the update up. `downloaded` says whether the radio has the whole file; until then
+/// the radio is asked only once, for how it was before, and is left alone while it downloads. `go` as in `watch`.
+/// Blocks; call it from a worker thread.
+pub fn watch_served(address: Ipv4Addr, password: &str, hardware: &str, before: &str, version: &str, downloaded: &dyn Fn() -> bool, tell: &dyn Fn(Watched), go: &dyn Fn() -> bool) -> Result<Ended, String> {
+    block(async {
+        let mut session: Option<Session> = None;
+        let mut first: Option<Poll> = None;
+        let mut since: Option<std::time::Instant> = None;
+        let mut seen = None;
+        let mut contact = Contact::new();
+        loop {
+            for _ in 0..if since.is_some() { 6 } else { 1 } {
+                if !go() {
+                    if let Some(s) = session {
+                        close(s).await;
+                    }
+                    return Ok(Ended::Stopped);
+                }
+                tokio::time::sleep(PACE).await;
+            }
+            if downloaded() {
+                let begin = *since.get_or_insert_with(std::time::Instant::now);
+                if begin.elapsed() > contact.limit {
+                    return Err(NO_FIRMWARE.to_string());
+                }
+            } else if first.is_some() {
+                if let Some(s) = session.take() {
+                    close(s).await;
+                }
+                continue;
+            }
+            if session.is_none() {
+                session = tokio::time::timeout(Duration::from_secs(40), login(address, password)).await.ok().and_then(|s| s.ok());
+            }
+            let Some(s) = &session else {
+                if contact.none(first.as_ref(), since.is_some()) {
+                    tell(Watched::Lost);
+                }
+                continue;
+            };
+            let Ok((_, out)) = exec(s, &poll_command(""), None, 15, &|_| false).await else {
+                session = None;
+                if contact.none(first.as_ref(), since.is_some()) {
+                    tell(Watched::Lost);
+                }
+                continue;
+            };
+            let Some(poll) = poll_of(&String::from_utf8_lossy(&out)).filter(|p| p.hw.eq_ignore_ascii_case(hardware)) else { continue };
+            if contact.back() {
+                tell(Watched::Installing);
+            }
+            let first = first.get_or_insert_with(|| poll.clone());
+            let result = if installed(before, version, Some(&first.boot), &poll) {
+                let Some(end) = finished(&poll, &mut seen) else {
+                    tell(Watched::Finishing);
+                    continue;
+                };
+                Ok(end)
+            } else if refused(first, &poll) {
+                Err(not_installed(&poll.firmware))
+            } else {
+                continue;
+            };
+            if let Some(s) = session {
+                close(s).await;
+            }
+            return result;
+        }
+    })
+}
+
 /// Puts a checked firmware file on the radio, where the radio's own Software Update menu lists it, and reads the copy
 /// back by its checksum. Nothing is installed: a person starts that on the radio. Returns the radio read afterward.
-/// The error is a whole plain sentence. Blocks for about a minute; call it from a background thread.
-pub fn send(address: Ipv4Addr, password: &str, expected: &Identity, image: &Image, progress: &dyn Fn(f32)) -> Result<Identity, String> {
+/// `progress` hears how far it is (0 to 1); its false ends the copying, and what arrived is taken off. The error is a
+/// whole plain sentence. Blocks for about a minute; call it from a worker thread.
+pub fn send(address: Ipv4Addr, password: &str, expected: &Identity, image: &Image, progress: &dyn Fn(f32) -> bool) -> Result<Identity, String> {
     block(send_async(address, password, expected, image, progress))
 }
 
@@ -442,12 +891,16 @@ async fn install_async(address: Ipv4Addr, password: &str, expected: &Identity, i
         return Err("The radio's flash does not have room for this firmware.".to_string());
     }
     ready_agent(address, password, &now, &|s: &str, p: f32| step(s, 0.02 + 0.08 * p)).await?;
-    send_async(address, password, expected, image, &|p| step("Sending the firmware to the radio", 0.1 + 0.25 * p)).await?;
+    send_async(address, password, expected, image, &|p| {
+        step("Sending the firmware to the radio", 0.1 + 0.25 * p);
+        true
+    })
+    .await?;
     let session = login(address, password).await.map_err(plain)?;
     let before = read_identity(&session).await.map_err(plain)?;
     let answer = agent_say(&session, &format!("install {LINK}/{name}"), 30).await.map_err(plain)?;
     if !answer.starts_with("started") {
-        let _ = exec(&session, &format!("rm -f {DIR}/* {LINK}"), None, 30, &|_| false).await;
+        let _ = exec(&session, &clean_command(""), None, 60, &|_| false).await;
         close(session).await;
         return Err(if answer.is_empty() { "The radio did not start the install. Nothing was changed.".to_string() } else { agent_refusal(&answer) });
     }
@@ -485,7 +938,7 @@ async fn install_async(address: Ipv4Addr, password: &str, expected: &Identity, i
             if let Ok(ref id) = id {
                 if id.boot_id != before.boot_id {
                     // the file has done its work: its room on the apps volume is given back
-                    let _ = exec(&s, &format!("rm -f {DIR}/* {LINK}; rmdir {DIR} 2>/dev/null; sync"), None, 60, &|_| false).await;
+                    let _ = exec(&s, &clean_command(""), None, 60, &|_| false).await;
                 }
             }
             close(s).await;
@@ -539,6 +992,150 @@ mod tests {
     fn refuses_what_is_not_ubinfo() {
         assert_eq!(ubi_layout("ubinfo: error!"), None);
         assert_eq!(ubi_layout("Logical eraseblock size: 129024\nSize: 3 LEBs\nName: sbdata\n"), None);
+    }
+
+    /// A radio's flash from the lines of a reading: `names` in the order of their numbers, "-" for a number not in use.
+    fn flash(names: &str, more: &str) -> Flash {
+        let mtd: String = names.split_whitespace().enumerate().filter(|(_, n)| *n != "-").map(|(i, n)| format!("mtd{i}:\"{n}\",")).collect();
+        let text = format!("mtd={mtd}\nmtd_files=0 0ro 1 1ro 2 3 4 5 6 7 8 9 9ro\nstarted_from=cramfs\n{more}");
+        Flash::from_lines(&|k| text.lines().filter_map(|l| l.split_once('=')).filter(|(a, _)| *a == k).last().map(|(_, v)| v.to_string()).unwrap_or_default())
+    }
+
+    fn image_of(kernel: u64, root: u64) -> Image {
+        Image { file_name: String::new(), machine: "baby".into(), version: "9.0.2 r17164".into(), revisions: vec![5], size: 0, kernel_size: kernel, root_size: root, data: Arc::new(Vec::new()) }
+    }
+
+    /// The partitions of a radio are what they are: only the numbers count, not which ones the Toolkit knows.
+    #[test]
+    fn an_update_that_the_radio_cannot_open_is_not_offered() {
+        let numbers = |names: &str| flash(names, "").new_numbers();
+        let fits = |f: &Flash| image_of(3_000_000, 14_000_000).room_on(f).is_ok();
+        let base = "redboot ubi kernel cramfs ubifs";
+        // as it left the factory; with the apps; with the apps and a kept kernel
+        assert_eq!(numbers(&format!("{base} kernel_bak cramfs_bak")), [5, 6]);
+        assert_eq!(numbers(&format!("{base} kernel_bak cramfs_bak sbdata")), [5, 6]);
+        assert_eq!(numbers(&format!("{base} sbdata kernel_prev kernel_bak cramfs_bak")), [7, 8]);
+        assert!(fits(&flash(&format!("{base} sbdata kernel_prev kernel_bak cramfs_bak"), "")));
+        // one more of someone's own still fits, whatever it is called; a second does not
+        assert_eq!(numbers(&format!("{base} sbdata kernel_prev music kernel_bak cramfs_bak")), [8, 9]);
+        assert!(fits(&flash(&format!("{base} sbdata kernel_prev music kernel_bak cramfs_bak"), "")));
+        assert!(!fits(&flash(&format!("{base} sbdata kernel_prev music x1 kernel_bak cramfs_bak"), "")));
+        // the radio this was found on, before the first try and after it (what a failed update left goes first)
+        let seen = "redboot ubi kernel cramfs ubifs kernel_stock902 kernel_bak sbdata kernel_p1v3 kernel_prev cramfs_bak";
+        assert_eq!(numbers(seen), [6, 10]);
+        assert_eq!(image_of(1, 1).room_on(&flash(seen, "")).unwrap_err(), "The radio contains too many flash partitions for a firmware update. Nothing was changed.");
+        assert_eq!(numbers(&seen.replace("_bak", "_upg")), [6, 10]);
+        // a device file for that number, however it came there, is all the updater needs
+        assert!(fits(&flash(seen, "mtd_files=0 1 2 3 4 5 6 7 8 9 10")));
+        // a gap is filled first; many partitions with gaps low down are no obstacle
+        assert_eq!(numbers("redboot ubi kernel cramfs ubifs - - a b c d e"), [5, 6]);
+        // a radio that runs its second firmware: the first one is replaced
+        let second = flash("redboot ubi kernel cramfs ubifs a b c d kernel_bak cramfs_bak", "started_from=cramfs_bak");
+        assert_eq!(second.new_numbers(), [2, 3]);
+        // nothing could be read: not judged
+        assert!(fits(&Flash::default()));
+    }
+
+    #[test]
+    fn an_update_without_room_is_not_offered() {
+        let names = "redboot ubi kernel cramfs ubifs kernel_bak cramfs_bak";
+        let with = |free: u64| flash(names, &format!("flash_free={free}\nflash_block=129024\nvolumes=kernel:25,cramfs:114,kernel_bak:25,cramfs_bak:114,ubifs:82,"));
+        // 24 and 109 blocks are needed; the second firmware's 139 are free for it
+        let image = image_of(3_000_000, 14_000_000);
+        assert_eq!(image.room_on(&with(0)), Ok(()));
+        // a smaller second firmware
+        let small = |free: u64| Flash { volumes: vec![("kernel_bak".into(), 20), ("cramfs_bak".into(), 60)], ..with(free) };
+        assert_eq!(image.room_on(&small(53)), Ok(()));
+        assert_eq!(image.room_on(&small(0)).unwrap_err(), "The radio does not have enough free space. 17 MB is required, 9 MB is free.");
+        assert!(image.room_on(&small(52)).is_err());
+    }
+
+    /// The radio answers with the new firmware before its last restart: that is not the end yet.
+    #[test]
+    fn an_update_ends_with_the_last_restart() {
+        let poll = |up: u64, wifi: &str, guard: &str| poll_of(&format!("hw=00:04:20:aa:bb:cc\nfirmware=9.0.2 r17164\nboot=b\nupg=\nfailed=\nup={up}\nwifi={wifi}\nguard={guard}\n")).unwrap();
+        let returns = "returns at the next restart (firmware 9.0.2 r17164)";
+        let shows = "waiting: the start script of firmware 9.0.2 r17164 shows after the next restart; the package looks at it then";
+        // the package restarts the radio by itself: before that, whatever the time since the start
+        for guard in [returns, shows, ""] {
+            assert_eq!(after(&poll(200, "once", guard)), After::Wait, "{guard}");
+        }
+        assert_eq!(after(&poll(20, "once", "in place")), After::Wait);
+        assert_eq!(after(&poll(60, "once", "in place")), After::Nothing);
+        // the package stays off on this firmware: nothing more comes
+        assert_eq!(after(&poll(90, "once", "waiting: not for this radio: the kernel is another")), After::Nothing);
+        // a package that waits for somebody to restart the radio
+        assert_eq!((after(&poll(30, "old", returns)), after(&poll(90, "old", returns)), after(&poll(90, "old", "in place"))), (After::Wait, After::Restart, After::Nothing));
+        // no package: the radio's start alone
+        assert_eq!((after(&poll(59, "", "")), after(&poll(60, "", ""))), (After::Wait, After::Nothing));
+        // a restart that never comes is not waited for without end
+        let mut seen = Some(std::time::Instant::now() - LAST_RESTART - Duration::from_secs(1));
+        assert_eq!(finished(&poll(300, "once", returns), &mut seen), Some(Ended::Installed));
+        assert_eq!(finished(&poll(300, "once", returns), &mut None), None);
+    }
+
+    #[test]
+    fn an_update_the_radio_gave_up_is_told_by_its_log() {
+        let poll = |failed: &str| poll_of(&format!("hw=00:04:20:aa:bb:cc\nfirmware=9.0.2 r17164\nboot=b1\nupg=\nfailed={failed}\n")).unwrap();
+        let old = "Dec 25 18:30:44 squeezeplay: ERROR Upgrade failed: a=b";
+        assert_eq!(poll(old).failed, old);
+        assert!(!refused(&poll(""), &poll("")) && !refused(&poll(old), &poll(old)) && !refused(&poll(old), &poll("")));
+        assert!(refused(&poll(""), &poll(old)) && refused(&poll(old), &poll("Dec 25 18:36:45 squeezeplay: ERROR Upgrade failed: a=b")));
+        assert_eq!(not_installed("9.0.2 r17164"), "The firmware was not installed. The radio still has Community Firmware 9.0.2 r17164.");
+    }
+
+    #[test]
+    fn reads_the_version_in_a_file_name() {
+        assert_eq!(version_of("baby_9.0.2_r17164.bin").as_deref(), Some("9.0.2 r17164"));
+        for other in ["baby.bin", "left", "", "baby_9.0.2_r17164.bin.part", "baby_x_r1.bin", "baby_9.0.2_r1_2.bin"] {
+            assert_eq!(version_of(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn an_install_is_told_from_what_an_earlier_one_left() {
+        let poll = |upg: &str| poll_of(&format!("hw=00:04:20:aa:bb:cc\nfirmware=9.0.2 r17160\nboot=a\nupg={upg}\n")).unwrap();
+        // the first look decides nothing, whatever is there
+        assert!(!begun(None, &poll("cramfs_upg kernel_upg")));
+        // an earlier update's volumes stay as they are: no install
+        assert!(!begun(Some(&poll("cramfs_upg kernel_upg")), &poll("cramfs_upg kernel_upg ")));
+        // the updater removes them first; that alone is not yet the writing
+        assert!(!begun(Some(&poll("cramfs_upg kernel_upg")), &poll("")));
+        assert!(begun(Some(&poll("")), &poll("kernel_upg")));
+        assert!(begun(Some(&poll("cramfs_upg kernel_upg")), &poll("kernel_upg")));
+        // the volumes renamed at the end
+        assert!(!begun(Some(&poll("cramfs_upg kernel_upg")), &poll("")));
+        // an answer cut short is no answer
+        assert_eq!(poll_of("hw=00:04:20:aa:bb:cc\nfirmware=\nboot=a\nupg=\n"), None);
+        assert_eq!(poll_of("hw=00:04:20:aa:bb:cc\n"), None);
+    }
+
+    #[test]
+    fn a_new_firmware_and_the_same_one_again() {
+        let now = |firmware: &str, boot: &str| Poll { hw: "x".into(), firmware: firmware.into(), boot: boot.into(), ..Poll::default() };
+        assert!(installed("9.0.2 r17160", "9.0.2 r17164", None, &now("9.0.2 r17164", "b")));
+        assert!(!installed("9.0.2 r17160", "9.0.2 r17164", Some("a"), &now("9.0.2 r17160", "b")));
+        // the version the radio already has: not before it was written and the radio restarted
+        assert!(!installed("9.0.2 r17164", "9.0.2 r17164", None, &now("9.0.2 r17164", "a")));
+        assert!(!installed("9.0.2 r17164", "9.0.2 r17164", Some("a"), &now("9.0.2 r17164", "a")));
+        assert!(installed("9.0.2 r17164", "9.0.2 r17164", Some("a"), &now("9.0.2 r17164", "b")));
+    }
+
+    /// The commands as they go to the radio, for a test that runs them in the radio's shell.
+    #[test]
+    #[ignore]
+    fn print_the_commands() {
+        let root = std::env::var("UESR_ROOT").expect("UESR_ROOT");
+        let out = std::env::var("UESR_OUT").expect("UESR_OUT");
+        for (name, c) in [("ready", ready_command(&root)), ("clean", clean_command(&root)), ("poll", poll_command(&root))] {
+            std::fs::write(Path::new(&out).join(name), c).unwrap();
+        }
+        let flash = &crate::IDENTIFY[crate::IDENTIFY.find("M=; while read").unwrap()..crate::IDENTIFY.find("KO=;").unwrap()];
+        let flash = ["/proc/", "/dev/mtd", "/sys/class"].iter().fold(flash.to_string(), |t, p| t.replace(&format!(" {p}"), &format!(" {root}{p}")));
+        std::fs::write(Path::new(&out).join("flash"), flash).unwrap();
+        let f = crate::IDENTIFY.lines().find(|l| l.contains("firmware_file=")).unwrap_or(crate::IDENTIFY);
+        let f = &f[f.find("F=`ls /media").unwrap()..];
+        std::fs::write(Path::new(&out).join("file"), f[..f.find("$F\\\"; ").or(f.find("$F\"; ")).unwrap() + 3].replace("/media", &format!("{root}/media"))).unwrap();
     }
 
     #[test]

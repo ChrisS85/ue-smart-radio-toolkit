@@ -332,6 +332,55 @@ fn everything_goes_back() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// What the row hears during a restore of everything: each part by its number, copied first and sent after, the bytes of
+/// all parts together, and a bar that never goes back.
+#[test]
+fn the_row_hears_of_every_part() {
+    let dir = work("heard");
+    let was = backed_up();
+    let backup = write_backup(&was, &dir, HW);
+    let mut radio = changed_since(&was);
+    let said = std::cell::RefCell::new(Vec::<(String, f32)>::new());
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    runtime.block_on(restore_on(&mut radio, &backup, HW, Parts::ALL, &dir.join("one"), &|words, part| said.borrow_mut().push((words.to_string(), part)))).unwrap();
+    let said = said.into_inner();
+    let mut firsts: Vec<&str> = said.iter().map(|(w, _)| w.lines().next().unwrap()).collect();
+    firsts.dedup();
+    assert_eq!(
+        firsts[firsts.iter().position(|f| f.starts_with("Copying")).unwrap()..],
+        [
+            "Copying the radio's settings to this PC first",
+            "Verifying the settings",
+            "Copying the radio's apps to this PC first",
+            "Verifying the apps",
+            "Writing the kernel (part 1 of 4)",
+            "Verifying the kernel (part 1 of 4)",
+            "Writing the system (part 2 of 4)",
+            "Verifying the system (part 2 of 4)",
+            "Writing the settings (part 3 of 4)",
+            "Writing the apps (part 4 of 4)",
+            "The radio is restarting.",
+            "Comparing the radio with the backup.",
+        ]
+    );
+    // the counted lines have four lines, a step's sentence the time gone under it
+    for (words, _) in &said {
+        let lines: Vec<&str> = words.lines().collect();
+        if lines[0].ends_with('.') {
+            assert!(lines.len() == 2 && lines[1].starts_with("elapsed: "), "{words}");
+        } else {
+            assert!(lines.len() == 4 && (lines[1].starts_with("sent ") || lines[1].starts_with("received ")) && lines[3].contains("remaining: "), "{words}");
+        }
+    }
+    assert!(said.windows(2).all(|w| w[0].1 <= w[1].1), "the bar went back");
+    // with the settings alone there is one part
+    let mut radio = changed_since(&was);
+    let said = std::cell::RefCell::new(Vec::<String>::new());
+    runtime.block_on(restore_on(&mut radio, &backup, HW, Parts { firmware: false, settings: true, apps: false }, &dir.join("two"), &|words, _| said.borrow_mut().push(words.to_string()))).unwrap();
+    assert!(said.borrow().iter().any(|w| w.starts_with("Writing the settings (part 1 of 1)")) && !said.borrow().iter().any(|w| w.contains("apps")));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_cut_at_any_change_is_finished_by_pressing_again() {
     let dir = work("cut");

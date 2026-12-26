@@ -1,7 +1,7 @@
 # Cargo.toml - the UE Smart Radio Toolkit: the Windows program (egui window) that finds a radio, connects to it and shows what it is
 [package]
 name = "toolkit"
-version = "1.1.56"
+version = "1.1.72"
 edition = "2021"
 
 [[bin]]
@@ -15,3 +15,5 @@ image = { version = "0.25.10", default-features = false, features = ["png"] }
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 radiofind = { path = "../radiofind" }
 radiolink = { path = "../radiolink" }
+serde_json = "1"
+sha2 = "0.11"

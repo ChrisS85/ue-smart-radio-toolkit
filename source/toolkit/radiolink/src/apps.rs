@@ -2,7 +2,7 @@
 //
 // The work goes through the trait Radio, so that the same steps run against a radio over SSH and, in the tests,
 // against a fake radio made by the apps package's test script (every path below `root`).
-use crate::{close, exec, login, read_identity, Identity, LinkError, Session};
+use crate::{close, exec, read_identity, Identity, LinkError, Session};
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -39,6 +39,13 @@ pub trait Radio {
     /// Runs one shell command with `input` on its standard input: its exit code (none when the connection ended
     /// first) and what it printed. `progress` hears the bytes received so far, as they arrive.
     async fn exec(&mut self, command: &str, input: Option<&[u8]>, seconds: u64, progress: &dyn Fn(usize) -> bool) -> Result<(Option<u32>, Vec<u8>), LinkError>;
+    /// `exec` with `input` on the command's standard input; `sent` hears its bytes as they go out (all at once where
+    /// that cannot be told).
+    async fn send(&mut self, command: &str, input: &[u8], seconds: u64, sent: &dyn Fn(usize)) -> Result<(Option<u32>, Vec<u8>), LinkError> {
+        let answer = self.exec(command, Some(input), seconds, &|_| false).await?;
+        sent(input.len());
+        Ok(answer)
+    }
     /// Connects again after a lost connection.
     async fn reconnect(&mut self) -> Result<(), LinkError>;
     /// Restarts the radio and waits until it answers again.
@@ -267,6 +274,8 @@ pub(crate) struct SshRadio {
     pub(crate) password: String,
     pub(crate) expected: Identity,
     pub(crate) session: Option<Session>,
+    /// How many seconds the radio may be silent before the connection counts as lost.
+    pub(crate) quiet: u64,
 }
 
 impl Radio for SshRadio {
@@ -284,8 +293,17 @@ impl Radio for SshRadio {
         r
     }
 
+    async fn send(&mut self, command: &str, input: &[u8], seconds: u64, sent: &dyn Fn(usize)) -> Result<(Option<u32>, Vec<u8>), LinkError> {
+        let Some(s) = &self.session else { return Err(LinkError::Other("not connected".to_string())) };
+        let r = crate::exec_counted(s, command, Some(input), seconds, &|_| false, sent).await;
+        if r.is_err() {
+            self.session = None;
+        }
+        r
+    }
+
     async fn reconnect(&mut self) -> Result<(), LinkError> {
-        let s = login(self.address, &self.password).await?;
+        let s = crate::login_for(self.address, &self.password, self.quiet).await?;
         let now = crate::wifi::same_radio(&s, &self.expected).await?;
         self.expected = now;
         self.session = Some(s);
@@ -314,7 +332,7 @@ pub(crate) fn block<T>(work: impl std::future::Future<Output = Result<T, Failure
 }
 
 pub(crate) async fn over_ssh(address: Ipv4Addr, password: &str, expected: &Identity, work: impl AsyncFnOnce(&mut SshRadio) -> Result<Report, Failure>) -> Result<(Report, Option<Identity>), Failure> {
-    let mut radio = SshRadio { address, password: password.to_string(), expected: expected.clone(), session: None };
+    let mut radio = SshRadio { address, password: password.to_string(), expected: expected.clone(), session: None, quiet: crate::QUIET };
     radio.reconnect().await?;
     let report = work(&mut radio).await?;
     let mut after = None;
