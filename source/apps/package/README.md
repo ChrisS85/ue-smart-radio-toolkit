@@ -1,10 +1,10 @@
-# Standalone Radio Apps 1.0.14
+# Standalone Radio Apps 1.0.16
 
 | | |
 |---|---|
-| Version | 1.0.14 |
+| Version | 1.0.16 |
 | Supported devices | UE Smart Radio, Squeezebox Radio |
-| Required firmware | Community Firmware 9.0.2 r17160 |
+| Required firmware | Community Firmware 9.0.2 r17160 or newer |
 
 ## Overview
 
@@ -12,7 +12,7 @@ Standalone Radio Apps adds streaming apps that run on the radio without a music 
 Radio, SiriusXM, iHeartRadio, Pandora, LiveOne, SoundCloud, Bandcamp and AirPlay. It also updates the home menu and
 icons and replaces several firmware programs with corrected versions.
 
-Component versions: Base 0.1.37, Radio 0.1.32, SiriusXM 0.1.71, iHeartRadio 0.1.18, Pandora 0.1.22, LiveOne 0.1.29, AirPlay 0.1.46, SoundCloud 0.1.2, Bandcamp 0.1.2.
+Component versions: Base 0.1.38, Radio 0.1.32, SiriusXM 0.1.71, iHeartRadio 0.1.18, Pandora 0.1.22, LiveOne 0.1.29, AirPlay 0.1.46, SoundCloud 0.1.2, Bandcamp 0.1.2.
 
 AirPlay uses a 5-second start buffer. Sound starts about 5 seconds after playback starts on the sending device, and
 again after a pause or a skip.
@@ -22,15 +22,17 @@ again after a pause or a skip.
 The apps are installed on a dedicated 64 MB flash volume (the apps volume). The installer creates the volume if it does
 not exist.
 
-At startup the apps are loaded only if the radio's firmware is the version this package was built for. After a firmware
-update the radio starts with the stock menus and the apps stay inactive until a package for the new firmware is
-installed. Stations, sign-ins and settings remain on the apps volume.
+At startup the apps are loaded only if the radio's firmware is the one they were installed on. After a firmware update
+the radio starts with the stock menus until the package is installed again. Stations, sign-ins and settings are kept.
+
+The installer stops without making changes if a newer firmware has changed files that the package replaces. A newer
+version of the package is then required.
 
 ## Installation
 
 ### UE Smart Radio Toolkit
 
-1. Copy `standaloneradioapps-1.0.14.zip` to the Toolkit's Packages folder.
+1. Copy `standaloneradioapps-1.0.16.zip` to the Toolkit's Packages folder.
 2. Select the radio. On the Apps card, click Select package and choose this package.
 3. Click the Install or Update button. The radio restarts when the installation is complete.
 

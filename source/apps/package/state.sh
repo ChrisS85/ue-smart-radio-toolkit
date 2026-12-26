@@ -8,7 +8,7 @@
 # APPS_TEST_ROOT is for tests on another computer only: a folder that stands in for the radio's /.
 
 R=${APPS_TEST_ROOT:-}
-VERSION="1.0.14"
+VERSION="1.0.16"
 MADE_FOR="9.0.2 r17160"
 KERNEL=2.6.26.8-rt16
 HOME_DIR=$R/etc/standaloneradioapps
@@ -25,12 +25,24 @@ bad=`number "$bad"`
 spare=`cat $R/sys/class/ubi/ubi0/reserved_for_bad 2>/dev/null | trim`
 spare=`number "$spare"`
 
-# whether the package can go on this radio, in the Toolkit's own order and words (apps_fit)
+# firmware $1 is $2 or newer, by its four numbers; 10 and later is the UE Smart Radio's own line (as in install.sh)
+fw_fits() {
+	echo "$1|$2" | awk -F'|' '{
+		x = $1; y = $2
+		gsub(/[^0-9]+/, " ", x); gsub(/[^0-9]+/, " ", y)
+		if (split(x, a, " ") < 4 || split(y, b, " ") < 4 || a[1] + 0 >= 10) exit 1
+		for (i = 1; i <= 4; i++) { if (a[i] + 0 > b[i] + 0) exit 0; if (a[i] + 0 < b[i] + 0) exit 1 }
+		exit 0
+	}'
+}
+
+# whether the package can go on this radio, in the Toolkit's own order and words (apps_fit); whether a newer firmware
+# still has the files the package replaces is the installer's check
 why=""
 case "$model" in
 	*Baby*)
-		if [ "$firmware" != "$MADE_FOR" ]; then
-			why="Standalone Radio Apps needs Community Firmware ${MADE_FOR%% *}. Put that firmware on the radio first (Firmware, below)."
+		if ! fw_fits "$firmware" "$MADE_FOR"; then
+			why="Standalone Radio Apps requires Community Firmware $MADE_FOR or newer. Install the required firmware first."
 		elif [ "$kernel" != "$KERNEL" ]; then
 			why="Not for this radio's system software."
 		elif [ -n "$bad" ] && [ -n "$spare" ] && [ "$bad" -gt 0 ] && [ "$spare" -eq 0 ]; then
@@ -59,8 +71,13 @@ if [ -e $HOME_DIR/remove-volume ]; then
 	echo "status=A Remove didn't finish. Press Remove again."
 elif [ -n "$have" ]; then
 	echo "installed=$have"
+	# the firmware the apps were installed on (a package before 1.0.15 went on the one it was made from only)
+	on=`head -n 1 $HOME_DIR/firmware 2>/dev/null | trim`
+	[ -n "$on" ] || on=`sed -n 's/^firmware //p' $HOME_DIR/VERSION 2>/dev/null | trim`
 	if [ ! -e $HOME_DIR/on ]; then
 		echo "status=Version $have is on this radio but switched off."
+	elif [ "$on" != "$firmware" ]; then
+		echo "status=The radio's firmware was updated. Install the apps package again."
 	elif [ -z "$started" ]; then
 		echo "status=Version $have is installed but not running. Restart the radio."
 	fi

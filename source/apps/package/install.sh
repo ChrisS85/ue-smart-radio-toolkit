@@ -15,15 +15,15 @@
 # 3 stopped part way through a change: run the same command again; 4 restart the radio, then run the same command
 # again; 5 the apps volume is ready: send the package files to /mnt/sbdata/.standaloneradioapps/payload and run again.
 #
-# Where things go: the applet tree, the files laid over firmware files and SDL_image on the apps volume (UBI
-# volume 5, sbdata, 521 blocks, mounted at /mnt/sbdata); the boot guard, its helpers, the catalog, the watchdog
+# Where things go: the applet tree, the files laid over firmware files and SDL_image on the apps volume
+# (the UBI volume named sbdata, 521 blocks, mounted at /mnt/sbdata); the boot guard, its helpers, the catalog, the watchdog
 # setting and the SDL_image start setting in /etc; one marked block in /etc/init.d/rcS.local, written at step 2 so
 # that no guard starts while the install changes the radio; the package's own folder /etc/standaloneradioapps
 # (VERSION, a copy of this installer, the receipt, own/ with the small originals, and the switch "on", written
 # last). The boot guard lays the files of /mnt/sbdata/firmware/<firmware build>/ over the firmware's at each
 # start, only for the build they were made for.
 # Everything the install removes or replaces is first copied to /mnt/sbdata/.standaloneradioapps-pull (list: SUMS)
-# for a computer to keep. Only UBI volume 5 named sbdata is ever made or removed; volumes 0 to 4, the raw flash and
+# for a computer to keep. Only the UBI volume named sbdata is ever made or removed; every other volume, the raw flash and
 # the boot loader are never written.
 # APPS_TEST_ROOT, APPS_TEST_TOOLS and APPS_TEST_UNION are for tests on another computer only: a folder that stands in
 # for the radio's /, the folder of the stand-in tools (which must come first on the path), and a command told when a
@@ -36,6 +36,11 @@
 # send the package's payload/ there (the files go to <folder>/payload/...) and run again; "KEEP <folder>", the copies
 # of what was removed or replaced are in that folder (list SUMS), for the computer. The install keeps package.ini and
 # state.sh in /etc/standaloneradioapps beside its copy of the installer; Remove deletes them with the rest.
+
+# From 1.0.15 the package goes on the firmware it was made from (VERSION, firmware) and on newer ones whose files that
+# it replaces are still the same. The folder /mnt/sbdata/firmware/<firmware build> is named for the radio's firmware,
+# and /etc/standaloneradioapps/firmware says which one the apps were installed on: after a firmware update they wait
+# until the package is installed again.
 
 R=${APPS_TEST_ROOT:-}
 test -n "$R" || PATH=/sbin:/bin:/usr/sbin:/usr/bin
@@ -63,15 +68,15 @@ SB=$ETC/standalonebase
 USERPATH=$ETC/squeezeplay/userpath
 SETTINGS=$USERPATH/settings
 RCL=$ETC/init.d/rcS.local
-SYSV=$R/sys/class/ubi/ubi0_5
 MOUNTS=$R/proc/mounts
 FWMNT=$R/tmp/standaloneradioapps-fw
 FWDEV=/dev/mtdblock:cramfs
-# the firmware builds this package is for, separated by |; each needs its own firmware folder and its own tests
-ACCEPTED="9.0.2 r17160"
-VOL_ID=5
 VOL_NAME=sbdata
 VOL_LEBS=521
+# the least an apps volume made by something else must have: the apps, an update of them beside the old ones, and a
+# firmware file
+VOL_MIN=430
+VMNT=$R/tmp/standaloneradioapps-vol
 LEB=129024
 MIN_IO=2048
 KERNEL=2.6.26.8-rt16
@@ -92,13 +97,66 @@ stop() { echo "STOPPED: $*"; echo "Nothing was changed."; fw_image_off; exit 1; 
 fail() { echo "FAILED: $*"; echo "The change stopped part way: run the same command again."; exit 3; }
 usage() { say "usage: sh install.sh [--check] [--force] [--accept-bad-blocks]  |  sh install.sh --uninstall [--keep-volume] [--force]"; exit 2; }
 
+find_volume() {
+	# the apps volume is known by its name, whatever its number. With none on the radio: the number a new one gets, 5
+	# (where Standalone Base looks for it too), or the next free one when something else has 5
+	VOL_ID=
+	for fv in $R/sys/class/ubi/ubi0_*; do
+		[ "`cat $fv/name 2>/dev/null`" = $VOL_NAME ] && VOL_ID=${fv##*_}
+	done
+	if [ -z "$VOL_ID" ]; then
+		VOL_ID=5
+		while [ -e $R/sys/class/ubi/ubi0_$VOL_ID ]; do VOL_ID=`expr $VOL_ID + 1`; done
+	fi
+	SYSV=$R/sys/class/ubi/ubi0_$VOL_ID
+	VOL_DEV=/dev/ubi0_$VOL_ID
+}
+find_volume
+
 md5() { md5sum "$1" 2>/dev/null | cut -c1-32; }
 same() { s1=`md5 "$1"`; s2=`md5 "$2"`; [ -n "$s1" ] && [ "$s1" = "$s2" ]; }
 fwline() { sed -n 1p $ETC/squeezeos.version 2>/dev/null; }
 mounted_at() { awk -v t="$1" '$2 == t { f = 1 } END { exit !f }' $MOUNTS 2>/dev/null; }
-volume_at() { awk -v t="$1" '$2 == t && ($1 == "ubi0:sbdata" || $1 == "/dev/ubi0_5") { f = 1 } END { exit !f }' $MOUNTS 2>/dev/null; }
-volume_anywhere() { awk '($1 == "ubi0:sbdata" || $1 == "/dev/ubi0_5") { f = 1 } END { exit !f }' $MOUNTS 2>/dev/null; }
+volume_at() { awk -v t="$1" -v d=$VOL_DEV '$2 == t && ($1 == "ubi0:sbdata" || $1 == d) { f = 1 } END { exit !f }' $MOUNTS 2>/dev/null; }
+volume_anywhere() { awk -v d=$VOL_DEV '($1 == "ubi0:sbdata" || $1 == d) { f = 1 } END { exit !f }' $MOUNTS 2>/dev/null; }
 link_of() { ls -l "$1" 2>/dev/null | sed 's/.* -> //'; }
+
+fw_fits() {
+	# firmware $1 ("9.0.2 r17164") is $2 or newer, by its four numbers; 10 and later is the UE Smart Radio's own line
+	echo "$1|$2" | awk -F'|' '{
+		x = $1; y = $2
+		gsub(/[^0-9]+/, " ", x); gsub(/[^0-9]+/, " ", y)
+		if (split(x, a, " ") < 4 || split(y, b, " ") < 4 || a[1] + 0 >= 10) exit 1
+		for (i = 1; i <= 4; i++) { if (a[i] + 0 > b[i] + 0) exit 0; if (a[i] + 0 < b[i] + 0) exit 1 }
+		exit 0
+	}'
+}
+
+from_byte() {
+	# file $1 from offset $2 on. By whole blocks first: the radio's BusyBox gives the wrong part of a file for a large
+	# number after "tail -c +"
+	dd if="$1" bs=4096 skip=`expr $2 / 4096` 2>/dev/null | tail -c +`expr $2 % 4096 + 1`
+}
+
+md5_unstamped() {
+	# the md5 of file $1 without the byte ranges that follow (offset:length, in order): a program without its build
+	# date, so that a rebuild of the same program is known as such
+	uf=$1; shift; ua=0
+	{
+		for ur in "$@"; do
+			uo=${ur%%:*}
+			from_byte "$uf" $ua | head -c `expr $uo - $ua`
+			ua=`expr $uo + ${ur##*:}`
+		done
+		from_byte "$uf" $ua
+	} 2>/dev/null | md5sum | cut -c1-32
+}
+
+on_volume() {
+	# where package path $1 is on the radio: the files laid over the firmware are in a folder named for the firmware
+	# the package was installed on ($TAG), in the package in one named for the firmware it was made from ($BTAG)
+	case $1 in /mnt/sbdata/firmware/$BTAG/*) echo "/mnt/sbdata/firmware/$TAG/${1#/mnt/sbdata/firmware/$BTAG/}" ;; *) echo "$1" ;; esac
+}
 
 open_store() {
 	# the writable layer, mounted a second time at a folder of our own (the same volume, the same files); in a test root
@@ -206,9 +264,28 @@ read_ubi() {
 vol_field() { echo "$U_VOLS" | awk -v i="$1" -v n="$2" '$1 == i { print $n }'; }
 vol_named() { echo "$U_VOLS" | awk -v v="$1" '$4 == v { print $2 }'; }
 
+volume_holds() {
+	# what is on an apps volume that this package has no record of, looked at read only: 0 nothing or apps, 1 something
+	# else, 2 it does not open
+	hat=$VOL; hon=
+	if ! volume_at $VOL; then
+		hat=$VMNT; hon=1
+		mkdir -p $VMNT 2>/dev/null
+		mount -t ubifs -o ro ubi0:$VOL_NAME $VMNT 2>/dev/null || { rmdir $VMNT 2>/dev/null; return 2; }
+	fi
+	hrc=1
+	[ -n "`ls -A $hat 2>/dev/null`" ] || hrc=0
+	for h in applets config firmware cache sdl_image crashlogs .standaloneradioapps .toolkit_firmware; do
+		[ -e $hat/$h ] && hrc=0
+	done
+	[ -z "$hon" ] || { umount $VMNT; rmdir $VMNT 2>/dev/null; }
+	return $hrc
+}
+
 check_volume() {
-	# sets VOLPLAN: create (no volume 5) or adopt (volume 5 is an sbdata of 521 blocks)
+	# sets VOLPLAN: create (no volume named sbdata) or adopt (there is one)
 	read_ubi
+	find_volume
 	[ -n "$U_LEB" ] && [ -n "$U_FREE" ] || stop "the radio's flash could not be read (ubinfo)"
 	[ "$U_LEB" = "$LEB" ] || stop "the flash's block size is $U_LEB bytes, not $LEB"
 	[ "$U_MINIO" = "$MIN_IO" ] || stop "the flash's minimum write is $U_MINIO bytes, not $MIN_IO"
@@ -221,18 +298,15 @@ check_volume() {
 		[ -n "$ACCEPTBAD" ] || stop "the flash has $U_BAD bad blocks, set aside by the radio, and $U_RSVD spare blocks for more; to install all the same, run with --accept-bad-blocks"
 		say "flash: $U_BAD bad blocks set aside by the radio, $U_RSVD spare blocks left (accepted)"
 	fi
-	n5=`vol_field $VOL_ID 4`
-	if [ -n "$n5" ]; then
-		[ "$n5" = "$VOL_NAME" ] || stop "volume ID $VOL_ID is taken by \"$n5\"; the apps volume needs that number"
-		b5=`vol_field $VOL_ID 2`
-		[ "$b5" = "$VOL_LEBS" ] || stop "an apps volume ($VOL_NAME) of $b5 blocks is on the radio; the package needs one of $VOL_LEBS"
+	if [ "`vol_field $VOL_ID 4`" = $VOL_NAME ]; then
+		have=`vol_field $VOL_ID 2`
+		[ "$have" -ge $VOL_MIN ] || stop "the flash partition \"$VOL_NAME\" is too small for the apps: $have blocks, $VOL_MIN needed"
 		[ "`vol_field $VOL_ID 3`" = dynamic ] || stop "the apps volume is not a dynamic volume"
 		[ "`cat $SYSV/corrupted 2>/dev/null`" = 0 ] || stop "the apps volume is marked corrupted"
 		[ "`cat $SYSV/upd_marker 2>/dev/null`" = 0 ] || [ -f $STATE/vol-created ] || stop "the apps volume has its update marker set"
 		VOLPLAN=adopt
 	else
-		other=`echo "$U_VOLS" | awk -v v="$VOL_NAME" '$4 == v { print $1 }'`
-		[ -z "$other" ] || stop "a volume named $VOL_NAME has ID $other, not $VOL_ID"
+		[ -z "`vol_field $VOL_ID 4`" ] && [ -z "`vol_named $VOL_NAME`" ] || stop "the radio's flash partitions could not be read"
 		[ "$U_FREE" -ge "$VOL_LEBS" ] || stop "not enough free room in the flash: $U_FREE blocks free, $VOL_LEBS needed"
 		# the radio's own updater must still have room for a firmware image of today's size: it frees the backup slot
 		k=`vol_named kernel`; c=`vol_named cramfs`
@@ -245,10 +319,22 @@ check_volume() {
 		left=`expr $U_FREE - $VOL_LEBS + $freed`
 		need=`expr $k + $c`
 		[ $left -ge $need ] || stop "with the apps volume the radio's firmware updater would lack room ($left blocks for an image of $need)"
+		# the updater opens partitions 0 to 9 only: the boot loader and the flash as a whole, the volumes that stay, the
+		# apps volume, and the new firmware's two
+		stay=`echo "$U_VOLS" | awk '$4 != "" && $4 !~ /^(kernel|cramfs)_(bak|upg)$/ { n++ } END { print n + 0 }'`
+		[ `expr $stay + 5` -le 10 ] || stop "the radio contains too many flash partitions for the apps ($stay)"
 		VOLPLAN=create
 	fi
 	if mounted_at $VOL && ! volume_at $VOL; then stop "something that is not the apps volume is mounted on /mnt/sbdata"; fi
 	if ! mounted_at $VOL && volume_anywhere; then stop "the apps volume is mounted somewhere other than /mnt/sbdata"; fi
+	# a volume that this package did not make or use before is looked into: only an empty one or one with apps is taken
+	if [ $VOLPLAN = adopt ] && [ ! -d $OWN ] && [ ! -f $HOME_DIR/VERSION ] && [ ! -f $HOME_DIR/receipt.new ] && [ ! -f $STATE/vol-created ]; then
+		volume_holds
+		case $? in
+		1) stop "the flash partition \"$VOL_NAME\" contains files that do not belong to the apps" ;;
+		2) stop "the flash partition \"$VOL_NAME\" could not be opened" ;;
+		esac
+	fi
 	return 0
 }
 
@@ -262,12 +348,12 @@ make_volume() {
 	if [ $VOLPLAN = create ]; then
 		blank=`blank_image`
 		[ -n "$blank" ] || fail "the blank volume image is missing or damaged"
-		before=`echo "$U_VOLS" | awk '$1 != 5'`
+		before=`echo "$U_VOLS" | awk -v i=$VOL_ID '$1 != i'`
 		: > $STATE/vol-created || fail "could not write $STATE/vol-created"
 		say "making the apps volume: ID $VOL_ID, $VOL_NAME, $VOL_LEBS blocks"
 		ubimkvol /dev/ubi0 -n $VOL_ID -N $VOL_NAME -S $VOL_LEBS -t dynamic || fail "ubimkvol did not make the apps volume"
 		read_ubi
-		[ "`echo "$U_VOLS" | awk '$1 != 5'`" = "$before" ] || fail "the radio's other volumes read differently after making the apps volume; stopped"
+		[ "`echo "$U_VOLS" | awk -v i=$VOL_ID '$1 != i'`" = "$before" ] || fail "the radio's other volumes read differently after making the apps volume; stopped"
 		if [ "`cat $SYSV/name 2>/dev/null`" != $VOL_NAME ] || [ "`cat $SYSV/type 2>/dev/null`" != dynamic ] || [ "`cat $SYSV/reserved_ebs 2>/dev/null`" != $VOL_LEBS ] || [ "`cat $SYSV/corrupted 2>/dev/null`" != 0 ]; then
 			# only a new, empty volume that reads wrong is taken away again, and only when it is named sbdata
 			[ "`cat $SYSV/name 2>/dev/null`" = $VOL_NAME ] && ubirmvol /dev/ubi0 -n $VOL_ID
@@ -280,7 +366,7 @@ make_volume() {
 		volume_at $VOL && fail "the apps volume is mounted before it was formatted"
 		blank=`blank_image`
 		[ -n "$blank" ] || fail "the blank volume image is missing or damaged"
-		ubiupdatevol /dev/ubi0_5 "$blank" || fail "ubiupdatevol did not write the blank image"
+		ubiupdatevol $VOL_DEV "$blank" || fail "ubiupdatevol did not write the blank image"
 		[ "`cat $SYSV/corrupted 2>/dev/null`" = 0 ] && [ "`cat $SYSV/upd_marker 2>/dev/null`" = 0 ] || fail "the apps volume reads corrupted after formatting"
 		: > $STATE/vol-formatted || fail "could not write $STATE/vol-formatted"
 		receipt "volume formatted from the blank image"
@@ -318,9 +404,15 @@ check() {
 	[ "`id -u`" = "0" ] || stop "run as root"
 	[ -f "$SRCV" ] || stop "missing from the package: VERSION"
 	osv=`fwline`
-	case "|$ACCEPTED|" in *"|$osv|"*) ;; *) stop "this radio runs firmware \"$osv\"; Standalone Radio Apps is for Community Firmware $ACCEPTED" ;; esac
+	# the firmware the package was made from is the oldest it goes on; a newer one is judged by its files, below
 	made=`sed -n 's/^firmware //p' "$SRCV"`
-	[ "$made" = "$osv" ] || stop "this package was built for firmware \"$made\", the radio runs \"$osv\""
+	[ -n "$made" ] || stop "VERSION names no firmware"
+	if ! fw_fits "$osv" "$made"; then
+		say "firmware on this radio: $osv"
+		stop "Standalone Radio Apps requires Community Firmware $made or newer. Install the required firmware first."
+	fi
+	MADE=$made
+	BTAG=`echo "$made" | tr ' ' '_'`
 	grep -q -E 'Hardware[[:space:]]*:[[:space:]]*(Baby|Logitech MX25 Baby Board)' $R/proc/cpuinfo 2>/dev/null || stop "this is not a UE Smart Radio or Squeezebox Radio"
 	[ "`cat $R/proc/sys/kernel/osrelease 2>/dev/null`" = "$KERNEL" ] || stop "the kernel is not $KERNEL"
 	! grep -q cramfs_bak $R/proc/cmdline 2>/dev/null || stop "the radio is running its backup firmware; start it normally first"
@@ -342,18 +434,36 @@ EOF
 	if [ $VOLPLAN = create ] && [ -z "`src_of /mnt/sbdata/applets/StandaloneBase/sbdata-empty.ubifs`" ]; then
 		stop "missing from the package: the blank volume image (payload/mnt/sbdata/applets/StandaloneBase/sbdata-empty.ubifs)"
 	fi
-	# every firmware file the package lays over must be the one it was made for (read from the firmware image)
+	# every firmware file the package replaces must be the one it was made for, read from the firmware image: the same
+	# file, or the same program built again (VERSION, stamp: where its build date is). A program that is really another
+	# one and that the apps can do without replacing (VERSION, optional) stays the firmware's own; any other file that
+	# is really another one stops the install
 	fw_image || stop "the running firmware's root image could not be read ($FWDEV)"
 	diff=""
+	SKIP=""
 	while read -r p m s; do
 		[ "$s" = "-" ] && continue
 		sp=`stock_path $p`
-		[ "`md5 "$FWMNT$sp"`" = "$s" ] || diff="$diff $sp"
+		[ "`md5 "$FWMNT$sp"`" = "$s" ] && continue
+		st=`awk -v p="$sp" '$1 == "stamp" && $2 == p { $1 = ""; $2 = ""; print }' "$SRCV"`
+		if [ -n "$st" ] && [ -f "$FWMNT$sp" ]; then
+			set -- $st
+			sm=$1; shift
+			[ "`md5_unstamped "$FWMNT$sp" "$@"`" = "$sm" ] && continue
+		fi
+		if grep -q "^optional $sp\$" "$SRCV"; then SKIP="$SKIP ${sp#/}"; else diff="$diff $sp"; fi
 	done <<EOF
 $LIST
 EOF
+	# an applet of the firmware's with the name of one of ours
+	for a in $APPS; do [ ! -e $FWMNT/usr/share/jive/applets/$a ] || diff="$diff /usr/share/jive/applets/$a"; done
+	FWZ=`link_of $FWMNT/usr/lib/libz.so.1`
 	fw_image_off
-	[ -z "$diff" ] || stop "firmware files that are not the ones this package was made for:$diff"
+	if [ -n "$diff" ]; then
+		say "changed in firmware $osv:$diff"
+		stop "The firmware contains files unsupported by the apps package. A newer version of the apps package is required."
+	fi
+	[ -z "$SKIP" ] || say "left as firmware $osv has them:$SKIP"
 	# files this package installed and that were changed since
 	if [ -f $HOME_DIR/receipt ]; then
 		for p in $ETC_FILES; do
@@ -402,13 +512,20 @@ check_installed() {
 	if [ -f $FLAG ]; then say "switched on"; else say "switched off ($FLAG does not exist)"; fi
 	[ ! -f $HOME_DIR/remove-volume ] || say "a Remove is half done: restart the radio, then run install.sh --uninstall again"
 	made=`sed -n 's/^firmware //p' $SRCV`
-	[ "`fwline`" = "$made" ] || say "the radio runs firmware \"`fwline`\"; the apps were made for \"$made\" and wait until they are installed for it"
+	BTAG=`echo "$made" | tr ' ' '_'`
+	# the firmware the apps were installed on (a package before 1.0.15 went on the one it was made from only)
+	on=`sed -n 1p $HOME_DIR/firmware 2>/dev/null`
+	on=${on:-$made}
+	TAG=`echo "$on" | tr ' ' '_'`
+	[ "`fwline`" = "$on" ] || say "the radio runs firmware \"`fwline`\"; the apps were installed on \"$on\" and wait until they are installed again"
 	if volume_at $VOL; then
 		n=0; bad=0
 		while read -r p m s; do
 			[ -n "$p" ] || continue
+			# written by the install for the radio's own firmware
+			case $p in /mnt/sbdata/firmware/$BTAG/.binds|/mnt/sbdata/firmware/$BTAG/.firmware) continue ;; esac
 			n=`expr $n + 1`
-			[ "`md5 $R$p`" = "$m" ] || bad=`expr $bad + 1`
+			[ "`md5 $R\`on_volume $p\``" = "$m" ] || bad=`expr $bad + 1`
 		done <<EOF
 `vfiles $SRCV | grep -v '^/etc/standalonebase/config.json '`
 EOF
@@ -472,7 +589,7 @@ store_removals() {
 	for r in `fw_applet_rels`; do
 		[ -e $STORE/usr/share/jive/applets/$r ] && echo /usr/share/jive/applets/$r
 	done
-	for r in `cat $STAGE/payload/mnt/sbdata/firmware/$TAG/.binds`; do
+	for r in `cat $STAGE/payload/mnt/sbdata/firmware/$BTAG/.binds`; do
 		if [ -e $STORE/$r ] || [ -L $STORE/$r ]; then echo /$r; fi
 	done
 	if [ -L $STORE/usr/lib/libz.so.1 ] || [ -f $STORE/usr/lib/libz.so.1 ]; then echo /usr/lib/libz.so.1; fi
@@ -573,7 +690,15 @@ build_tree() {
 	rm -rf $T.new
 	cp -a $FWAPPS $T.new || fail "could not copy the firmware's applets to the volume"
 	[ "`find $FWAPPS -type f | wc -l`" = "`find $T.new -type f | wc -l`" ] || fail "the copy of the firmware's applets is not whole"
+	ls $FWAPPS > $T.new/.stock || fail "could not write $T.new/.stock"
 	fw_image_off
+	# the old tree's applets that were its firmware's (.stock; in a tree of a package before 1.0.15, those of the firmware
+	# the package was made from: VERSION, stock-applets): one that the radio's firmware no longer has goes with the old tree
+	was=""
+	if [ -f $T/.stock ]; then was=`cat $T/.stock`
+	elif [ -d $T ] && [ "`sed -n 1p $T/.firmware 2>/dev/null`" = "$MADE" ]; then was=`sed -n 's/^stock-applets //p' "$SRCV"`
+	fi
+	was=" `echo $was` "
 	# folders that are neither the firmware's nor this package's (the Toolkit's agent, the user's own) are carried over
 	for from in $T $APPLETS; do
 		[ -d $from ] || continue
@@ -583,6 +708,9 @@ build_tree() {
 			n=`basename "$d"`
 			[ -e "$T.new/$n" ] && continue
 			case " $APPS " in *" $n "*) continue ;; esac
+			if [ $from = $T ]; then
+				case "$was" in *" $n "*) say "applet tree: $n is no longer in the firmware; left out"; continue ;; esac
+			fi
 			cp -a "$d" "$T.new/$n" || fail "could not carry $n over to the new applet tree"
 			say "applet tree: kept $n"
 		done
@@ -597,7 +725,7 @@ build_tree() {
 		while read -r f; do
 			[ -n "$f" ] || continue
 			r=${f#$T/}
-			case $r in .package|.firmware) continue ;; esac
+			case $r in .package|.firmware|.stock) continue ;; esac
 			same "$f" "$T.new/$r" || pull "/mnt/sbdata/applets/$r"
 		done <<EOF
 $ol
@@ -613,15 +741,25 @@ EOF
 
 place_firmware_files() {
 	F=$VOL/firmware/$TAG
-	S=$STAGE/payload/mnt/sbdata/firmware/$TAG
+	S=$STAGE/payload/mnt/sbdata/firmware/$BTAG
+	# what the boot guard lays over this radio's firmware: the package's list without the files left to the firmware
+	binds=""
+	for r in `cat $S/.binds`; do
+		case " $SKIP " in *" $r "*) continue ;; esac
+		binds="$binds $r"
+	done
 	if [ ! -d $F ] && [ -d $F.old ]; then mv $F.old $F || fail "could not put $F back"; fi
 	ok=1
 	[ "`cat $F/.package 2>/dev/null`" = "`sed -n 1p "$SRCV"`" ] || ok=""
-	for r in .binds .firmware `cat $S/.binds`; do same $F/$r $S/$r || ok=""; done
+	[ "`cat $F/.firmware 2>/dev/null`" = "`fwline`" ] || ok=""
+	[ "`echo \`cat $F/.binds 2>/dev/null\``" = "`echo $binds`" ] || ok=""
+	for r in `cat $S/.binds`; do same $F/$r $S/$r || ok=""; done
 	if [ -z "$ok" ]; then
 		rm -rf $F.new
 		mkdir -p $VOL/firmware && cp -a $S $F.new || fail "could not copy the firmware files to the volume"
-		for r in .binds .firmware `cat $S/.binds`; do same $F.new/$r $S/$r || fail "$F.new/$r does not match the package"; done
+		for r in `cat $S/.binds`; do same $F.new/$r $S/$r || fail "$F.new/$r does not match the package"; done
+		fwline > $F.new/.firmware || fail "could not write $F.new/.firmware"
+		for r in $binds; do echo $r; done > $F.new/.binds || fail "could not write $F.new/.binds"
 		sed -n 1p "$SRCV" > $F.new/.package || fail "could not write $F.new/.package"
 		if [ -d $F ]; then
 			ol=`find $F -type f`
@@ -651,8 +789,11 @@ EOF
 set_modes() {
 	# the package's files on the volume take their modes from VERSION: 0644, and 0755 for the programs on its "exec"
 	# lines, whatever modes they arrived with (a package unpacked on Windows keeps none)
-	m6=`awk -v r="$R" '$1 == "file" && $2 ~ "^/mnt/sbdata/" { print r $2 }' "$SRCV"`
-	m7=`awk -v r="$R" '$1 == "exec" && $2 ~ "^/mnt/sbdata/" { print r $2 }' "$SRCV"`
+	m67='
+		index($2, "/mnt/sbdata/firmware/" b "/") == 1 { $2 = "/mnt/sbdata/firmware/" t substr($2, length("/mnt/sbdata/firmware/" b) + 1) }
+		$1 == k && $2 ~ "^/mnt/sbdata/" { print r $2 }'
+	m6=`awk -v k=file -v r="$R" -v b="$BTAG" -v t="$TAG" "$m67" "$SRCV"`
+	m7=`awk -v k=exec -v r="$R" -v b="$BTAG" -v t="$TAG" "$m67" "$SRCV"`
 	[ -n "$m6" ] && [ -n "$m7" ] || fail "VERSION lists no files or no programs for the apps volume"
 	chmod 644 $m6 && chmod 755 $m7 || fail "could not set the modes of the package's files"
 	sync
@@ -683,7 +824,7 @@ clear_store() {
 	# the zlib the radio starts with is the firmware's own again (the guard lays 1.4 over it at the next start)
 	if [ -L $R/usr/lib/libz.so.1 ]; then
 		z=`link_of $R/usr/lib/libz.so.1`
-		[ "$z" = libz.so.1.2.3 ] || fail "/usr/lib/libz.so.1 points at $z after the writable layer was cleared"
+		[ "$z" = "$FWZ" ] || fail "/usr/lib/libz.so.1 points at $z after the writable layer was cleared"
 	fi
 	return 0
 }
@@ -777,10 +918,10 @@ write_etc() {
 	fi
 	# our block went in at step 2; written again only if something changed the file since
 	rcl_write
-	# /dev is rebuilt from /etc/dev.tar at each start: one saved before the volume existed has no /dev/ubi0_5
+	# /dev is rebuilt from /etc/dev.tar at each start: one saved before the volume existed has no file for it
 	for p in /etc/dev.tar.before-sbdata /etc/dev.tar; do
 		[ -f $R$p ] || continue
-		if [ $p = /etc/dev.tar ] && tar -tf $R$p 2>/dev/null | grep -q 'dev/ubi0_5$'; then continue; fi
+		if [ $p = /etc/dev.tar ] && tar -tf $R$p 2>/dev/null | grep -q "dev/ubi0_$VOL_ID\$"; then continue; fi
 		pull $p
 		uncover $p || rm -f $R$p
 		[ ! -f $STORE$p ] || fail "could not remove $p"
@@ -822,6 +963,8 @@ install_pkg() {
 	step "11 receipt and switch"
 	put $SRCV $HOME_DIR/VERSION 644
 	put $STAGE/install.sh $HOME_DIR/install.sh 755
+	# the firmware the apps are installed on: after a firmware update state.sh says that they wait for an install
+	fwline > $HOME_DIR/firmware.new && mv $HOME_DIR/firmware.new $HOME_DIR/firmware || fail "could not write $HOME_DIR/firmware"
 	# this package's own description, over any earlier one; none kept from an earlier package when this one has none
 	for n in package.ini state.sh; do
 		if [ -f $STAGE/$n ]; then
@@ -883,18 +1026,18 @@ remove_settings() {
 }
 
 remove_volume() {
-	# only volume 5, only when it is named sbdata and nothing is mounted from it
+	# only the volume named sbdata, and only when nothing is mounted from it
 	read_ubi
-	n5=`vol_field $VOL_ID 4`
-	if [ -n "$n5" ]; then
-		[ "$n5" = $VOL_NAME ] || fail "volume ID $VOL_ID is \"$n5\", not the apps volume; it is left alone"
+	find_volume
+	if [ "`vol_field $VOL_ID 4`" = $VOL_NAME ]; then
+		have=`vol_field $VOL_ID 2`
 		[ "`cat $SYSV/name 2>/dev/null`" = $VOL_NAME ] || fail "the apps volume's name does not read $VOL_NAME"
 		ubirmvol /dev/ubi0 -n $VOL_ID || fail "ubirmvol did not remove the apps volume"
 		read_ubi
 		[ -z "`vol_field $VOL_ID 4`" ] || fail "the apps volume is still there after ubirmvol"
-		say "the apps volume is removed ($VOL_LEBS blocks back to free flash)"
+		say "the apps volume is removed ($have blocks back to free flash)"
 	fi
-	# the next start rebuilds /dev without /dev/ubi0_5
+	# the next start rebuilds /dev without the volume's file
 	if [ -f $R/etc/dev.tar ]; then uncover /etc/dev.tar || rm -f $R/etc/dev.tar; fi
 	sync
 }
