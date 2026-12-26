@@ -1,10 +1,12 @@
 --[[
 UPnP / DLNA MediaRenderer for the Squeezebox Radio.
 
-The Radio's kernel has no IP multicast, so this applet takes no part in SSDP
-discovery. An ssdp_proxy.py running on another machine announces the device and
-points control points to http://<radio>:<port>/description.xml. Everything from
-there on is plain unicast HTTP, which is what this applet serves:
+Discovery runs here too: Ssdp.lua answers M-SEARCH and announces the device to
+239.255.255.250:1900 from this applet. That works although the kernel is built
+without CONFIG_IP_MULTICAST and refuses IP_ADD_MEMBERSHIP -- this Radio does
+receive and send group traffic without joining, as its own mDNS responder shows.
+An external ssdp_proxy.py is no longer needed (it is kept in the SqueezePlay fork
+for devices that really cannot). Everything else is plain unicast HTTP:
 
   * the device description and the three service descriptions (SCPD),
   * SOAP control: AVTransport, RenderingControl, ConnectionManager,
@@ -32,6 +34,8 @@ local Socket      = require("jive.net.Socket")
 local RequestHttp = require("jive.net.RequestHttp")
 local SocketHttp  = require("jive.net.SocketHttp")
 local Player      = require("jive.slim.Player")
+
+local Ssdp        = require("applets.UpnpRenderer.Ssdp")
 
 local log         = require("jive.utils.log").logger("applet.UpnpRenderer")
 
@@ -1291,10 +1295,28 @@ function _startServer(self)
 	end, 0)
 	self.server, self.lastError = server, nil
 	log:info("UPnP renderer listening on port ", port)
+
+	-- Discovery runs on the device itself: this Radio receives group traffic
+	-- without joining a group (see Ssdp.lua), so no external proxy is needed.
+	local types = {}
+	for _, service in ipairs(SERVICES) do types[#types + 1] = service.type end
+	self.ssdp = Ssdp.new({
+		log = log,
+		uuid = tostring(self:getSettings().uuid),
+		port = port,
+		address = localAddress(),
+		addressOf = localAddress,
+		services = types,
+	})
+	pcall(function() self.ssdp:start() end)
 	return true
 end
 
 function _stopServer(self)
+	if self.ssdp then
+		pcall(function() self.ssdp:stop() end)
+		self.ssdp = nil
+	end
 	for conn in pairs(self.connections) do self:_closeConnection(conn) end
 	if self.server then
 		self.server:close()
