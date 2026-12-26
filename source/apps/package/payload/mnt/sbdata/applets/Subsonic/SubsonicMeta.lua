@@ -1,6 +1,10 @@
 local oo         = require("loop.simple")
 local AppletMeta = require("jive.AppletMeta")
 local Accounts = require("applets.Subsonic.SubsonicAccounts")
+-- jive's restricted global table: a stdlib function used in this file has to be
+-- declared here, or the call dies as "attempt to call global 'pcall' (a nil
+-- value)" and the whole meta is left unconfigured (no Home entry, no settings)
+local pcall, require = pcall, require
 local jiveMain   = jiveMain
 local appletManager = appletManager
 
