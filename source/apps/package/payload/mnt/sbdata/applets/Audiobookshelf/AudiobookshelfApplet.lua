@@ -143,6 +143,15 @@ local function _streamPlayer()
 end
 
 
+-- Is the station the player is holding one of ours? Unlike audiobookshelfIsPlaying
+-- this stays true after a stop, which is what the Play key needs to continue.
+local function _ownsAudio()
+	local player = _streamPlayer()
+	local cur = type(player) == "table" and player.desiredStation or nil
+	return type(cur) == "table" and cur.source == "audiobookshelf"
+end
+
+
 -- A station id is capped at 192 bytes by sbbase and only has to be stable while
 -- the track plays, so it names the book and the track, never the stream URL.
 local function _stationId(itemId, index)
@@ -161,14 +170,37 @@ local function _isNative(mime)
 end
 
 
+--[[ Two metadata shapes
+
+A library/list answer carries authorName and seriesName as strings; a single item
+("/api/items/:id") carries authors[] and series[] as objects instead. Both are
+read here so browsing, the resume cache and the Now Playing line agree.
+--]]
+
 local function _seriesOf(metadata)
 	local series = metadata.seriesName
-	if (series == nil or series == "") and type(metadata.series) == "table" then
-		local first = metadata.series[1]
-		if type(first) == "table" then series = first.name
-		elseif type(metadata.series[0]) == "table" then series = metadata.series[0].name end
+	if series ~= nil and series ~= "" then return series end
+	local list = metadata.series
+	if type(list) == "table" then
+		local first = list[1]
+		if type(first) == "table" then
+			if type(first.series) == "table" and first.series.name then return first.series.name end
+			if first.name then return first.name end
+		end
 	end
 	return series or ""
+end
+
+
+local function _authorOf(metadata)
+	local author = metadata.authorName
+	if author ~= nil and author ~= "" then return author end
+	local list = metadata.authors
+	if type(list) == "table" then
+		local first = list[1]
+		if type(first) == "table" and first.name then return first.name end
+	end
+	return metadata.authorNameLF or ""
 end
 
 
@@ -178,7 +210,7 @@ local function _itemMeta(item)
 	return {
 		id = item.id,
 		title = metadata.title or item.relPath or "?",
-		author = metadata.authorName or metadata.authorNameLF or "",
+		author = _authorOf(metadata),
 		series = _seriesOf(metadata),
 		duration = tonumber(media.duration) or 0,
 		tracks = tonumber(media.numAudioFiles) or tonumber(media.numTracks) or 0,
@@ -362,23 +394,23 @@ function _recentProgress(self, callback)
 end
 
 
--- "Latest audiobook" is the first item the server lists as in progress: that
--- list is ordered by the last progress write. The timestamps themselves are not
--- compared here, because this jive's JSON decoder clamps large integers to 32
--- bits and two different "lastUpdate" values then compare equal.
-local function _resumeTarget(self, callback)
+-- Every book the server lists as in progress, in the server's own order (the
+-- newest progress write first). The first entry is "the latest audiobook"; the
+-- timestamps are not compared here because this jive's JSON decoder clamps large
+-- integers to 32 bits and two different "lastUpdate" values then compare equal.
+local function _progressItems(self, callback)
 	self:_recentProgress(function(map, err)
 		if not map then callback(nil, err) return end
 		self:_request("GET", "/api/me/items-in-progress?limit=25", nil, function(root, err2)
 			if not root then callback(nil, err2) return end
-			local best
+			local list = {}
 			for _, item in ipairs(root.libraryItems or {}) do
 				local progress = map[item.id]
 				if progress and not progress.isFinished and not progress.hideFromContinueListening then
-					best = { item = item, progress = progress }
-					break
+					list[#list + 1] = { item = item, progress = progress }
 				end
 			end
+			local best = list[1]
 			if best then
 				local settings = self:getSettings()
 				settings.resumeCache = {
@@ -389,8 +421,15 @@ local function _resumeTarget(self, callback)
 				}
 				self:storeSettings()
 			end
-			callback(best, nil)
+			callback(list, nil)
 		end, true)
+	end)
+end
+
+
+local function _resumeTarget(self, callback)
+	_progressItems(self, function(list, err)
+		callback(list and list[1] or nil, err)
 	end)
 end
 
@@ -436,9 +475,12 @@ function _playTrack(self, index)
 	local total = #self.queue
 	local label = entry.title or ""
 	if total > 1 then
+		local title = entry.title or ""
+		if #title > 120 then title = string.sub(title, 1, 120) end
 		label = string.format(_text(self, "ABS_TRACK"), tostring(index), tostring(total)) ..
-			(entry.title and (" · " .. entry.title) or "")
+			(title ~= "" and (" · " .. title) or "")
 	end
+	label = string.sub(label, 1, 200)
 
 	-- A queued track may carry a resume offset; it is consumed here so that
 	-- coming back to this track later starts it at its beginning.
@@ -459,7 +501,10 @@ function _playTrack(self, index)
 		-- a finite file: no reconnect, stop at EOF
 		episode = true,
 		episodeTitle = book.title or entry.title,
-		duration_ms = (tonumber(entry.duration) or 0) * 1000,
+		-- integer milliseconds: sbbase parses this with strtoull and rejects a
+		-- fractional value with "400 invalid_track", which leaves the Now Playing
+		-- record empty (Audiobookshelf durations are fractional seconds).
+		duration_ms = math.floor((tonumber(entry.duration) or 0) * 1000),
 		-- what the Now Playing screen shows, one line each
 		trackFields = {
 			title = book.title or entry.title or "",
@@ -821,7 +866,7 @@ end
 
 local function _showItems(self, libraryId, sort, desc, page, title)
 	local path = "/api/libraries/" .. libraryId .. "/items?limit=" .. PAGE_SIZE .. "&page=" .. tostring(page) ..
-		"&sort=" .. sort .. "&desc=" .. (desc and "1" or "0") .. "&minified=1"
+		"&sort=" .. _urlEncode(sort) .. "&desc=" .. (desc and "1" or "0") .. "&minified=1"
 	self:_request("GET", path, nil, function(root, err)
 		if not root then self:_message("ABS_ERROR", err) return end
 		local entries = {}
@@ -848,7 +893,7 @@ end
 
 function _showItem(self, item)
 	local meta = _itemMeta(item)
-	local entries = { { label = _text(self, "ABS_PLAY"), play = true } }
+	local entries = { { label = _text(self, "ABS_FROM_START"), play = true } }
 	local details = meta.title .. "\n" .. meta.author
 	if meta.series ~= "" then details = details .. "\n" .. meta.series end
 	if meta.duration > 0 then details = details .. "\n" .. _clock(meta.duration) end
@@ -884,7 +929,8 @@ end
 
 local function _showBooks(self, libraryId)
 	_showMenu(self, _text(self, "ABS_BOOKS"), {
-		{ label = _text(self, "ABS_BOOKS"), sort = "title", desc = false },
+		-- "title" is silently ignored by the server; the fully qualified path sorts
+		{ label = _text(self, "ABS_BOOKS"), sort = "media.metadata.title", desc = false },
 		{ label = _text(self, "ABS_RECENT"), sort = "addedAt", desc = true },
 	}, function(entry)
 		_showItems(self, libraryId, entry.sort, entry.desc, 0, entry.label)
@@ -893,7 +939,7 @@ end
 
 
 local function _showSeries(self, libraryId)
-	self:_request("GET", "/api/libraries/" .. libraryId .. "/series?limit=100&sort=name&desc=0", nil, function(root, err)
+	self:_request("GET", "/api/libraries/" .. libraryId .. "/series?limit=100&sort=" .. _urlEncode("name") .. "&desc=0", nil, function(root, err)
 		if not root then self:_message("ABS_ERROR", err) return end
 		local entries = {}
 		for _, series in ipairs(root.results or {}) do
@@ -913,7 +959,7 @@ end
 
 
 local function _showAuthors(self, libraryId)
-	self:_request("GET", "/api/libraries/" .. libraryId .. "/authors?limit=100", nil, function(root, err)
+	self:_request("GET", "/api/libraries/" .. libraryId .. "/authors?limit=100&sort=" .. _urlEncode("name"), nil, function(root, err)
 		if not root then self:_message("ABS_ERROR", err) return end
 		local entries = {}
 		for _, author in ipairs(root.authors or {}) do
@@ -922,16 +968,25 @@ local function _showAuthors(self, libraryId)
 			entries[#entries + 1] = { label = label, author = author }
 		end
 		_showMenu(self, _text(self, "ABS_AUTHORS"), entries, function(entry)
-			-- The item query does not filter by author on this server version, so
-			-- the author's books come from a search by name.
-			local query = _urlEncode(entry.author.name or "")
-			self:_request("GET", "/api/libraries/" .. libraryId .. "/search?q=" .. query, nil, function(result, err2)
-				if not result then self:_message("ABS_ERROR", err2) return end
-				local items = {}
-				for _, hit in ipairs(result.book or {}) do
-					local item = hit.libraryItem
-					if item then items[#items + 1] = { label = _itemMeta(item).title, item = item } end
+			--[[ An author's books
+
+			Neither the item query's author filter nor a search by author name gives
+			them on this server (the search answers with the author entry and no
+			books), but /api/authors/<id>?include=items carries the library items.
+			--]]
+			self:_request("GET", "/api/authors/" .. entry.author.id .. "?include=items", nil, function(author, err2)
+				if not author then self:_message("ABS_ERROR", err2) return end
+				local items, seen = {}, {}
+				for _, item in ipairs(author.libraryItems or {}) do
+					if item.id and not seen[item.id] then
+						seen[item.id] = true
+						local meta = _itemMeta(item)
+						local label = meta.title
+						if meta.series ~= "" then label = label .. " — " .. meta.series end
+						items[#items + 1] = { label = label, item = item, sortKey = string.lower(meta.title) }
+					end
 				end
+				table.sort(items, function(a, b) return a.sortKey < b.sortKey end)
 				_showMenu(self, entry.author.name or "?", items, function(choice)
 					self:_showItem(choice.item)
 				end)
@@ -954,9 +1009,13 @@ local function _showSearch(self, libraryId)
 				local item = hit.libraryItem
 				if item then
 					local meta = _itemMeta(item)
-					entries[#entries + 1] = { label = meta.title .. (meta.author ~= "" and (" — " .. meta.author) or ""), item = item }
+					entries[#entries + 1] = {
+						label = meta.title .. (meta.author ~= "" and (" — " .. meta.author) or ""),
+						item = item, sortKey = string.lower(meta.title),
+					}
 				end
 			end
+			table.sort(entries, function(a, b) return a.sortKey < b.sortKey end)
 			_showMenu(self, query, entries, function(choice)
 				self:_showItem(choice.item)
 			end)
@@ -964,6 +1023,33 @@ local function _showSearch(self, libraryId)
 		return true
 	end))
 	self:tieAndShowWindow(window)
+end
+
+
+-- The books in progress, newest first: pick one to continue it. The preset key
+-- still resumes the newest one without a screen.
+function _showContinue(self)
+	_progressItems(self, function(list, err)
+		if err then self:_message("ABS_ERROR", err) return end
+		if not list or #list == 0 then
+			_toast(self, _text(self, "ABS_NOTHING_IN_PROGRESS"))
+			return
+		end
+		local entries = {}
+		for _, item in ipairs(list) do
+			local meta = _itemMeta(item.item)
+			local percent = math.floor((tonumber(item.progress.progress) or 0) * 100 + 0.5)
+			entries[#entries + 1] = {
+				label = meta.title .. (meta.author ~= "" and (" — " .. meta.author) or "") ..
+					" · " .. tostring(percent) .. "% · " .. _clock(item.progress.currentTime),
+				item = item.item,
+				progress = item.progress,
+			}
+		end
+		_showMenu(self, _text(self, "ABS_RESUME"), entries, function(choice)
+			_playItem(self, choice.item, tonumber(choice.progress.currentTime) or 0)
+		end)
+	end)
 end
 
 
@@ -981,13 +1067,10 @@ function showMenu(self)
 	_showMenu(self, _text(self, "ABS"), {
 		{ label = resumeLabel, resume = true },
 		{ label = _text(self, "ABS_BROWSE"), browse = true },
-		{ label = _text(self, "ABS_NOW_PLAYING"), nowPlaying = true },
 		{ label = _text(self, "ABS_SETTINGS"), settings = true },
 	}, function(entry)
 		if entry.resume then
-			_resumeLatest(self)
-		elseif entry.nowPlaying then
-			self:nowPlaying()
+			_showContinue(self)
 		elseif entry.settings then
 			self:settingsShow()
 		else
@@ -1019,6 +1102,24 @@ function audiobookshelfIsPlaying(self)
 		local cur = player.desiredStation
 		if type(cur) ~= "table" or cur.source ~= "audiobookshelf" then return false end
 	end
+	return true
+end
+
+
+-- Continue the book at the position the player currently holds; used by the Play
+-- key after a stop. It goes through the normal open path, so a fresh play session
+-- and a byte range are built exactly as for a resume from the server's position.
+function _continueHere(self)
+	local book = self.book
+	if not book or not book.id then return false end
+	local position = self:_positionSeconds()
+	_playItem(self, {
+		id = book.id,
+		media = {
+			duration = book.duration,
+			metadata = { title = book.title, authorName = book.author },
+		},
+	}, position)
 	return true
 end
 
@@ -1179,6 +1280,26 @@ function init(self)
 		local previous = (applet.queueIndex or 1) - 1
 		if previous < 1 then previous = 1 end
 		_playTrack(applet, previous)
+		return EVENT_CONSUME
+	end, -0.5)
+
+	-- Play while an audiobook owns the audio. The stock handler would call
+	-- StreamPlayer:play(), which restarts the whole station when it is not paused
+	-- (that replays the chapter from its offset), so it is taken here: resume when
+	-- paused, show the screen while it runs, continue where it stopped otherwise.
+	Framework:addActionListener("play", self, function(applet)
+		if not _ownsAudio() then return EVENT_UNUSED end
+		local player = _streamPlayer()
+		if type(player) ~= "table" then return EVENT_UNUSED end
+		if player.paused then
+			player:play()
+			return EVENT_CONSUME
+		end
+		if player.state == "PLAYING" or player.playbackActive then
+			applet:nowPlaying()
+			return EVENT_CONSUME
+		end
+		applet:_continueHere()
 		return EVENT_CONSUME
 	end, -0.5)
 

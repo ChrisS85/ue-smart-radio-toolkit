@@ -192,3 +192,8 @@ ABS_TEST
 	DE	Verbindung testen
 	EN	Test connection
 	FR	Tester la connexion
+
+ABS_FROM_START
+	DE	Von vorne abspielen
+	EN	Play from start
+	FR	Lire depuis le début

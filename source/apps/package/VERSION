@@ -14,9 +14,9 @@ file /mnt/sbdata/applets/AirPlay/airplay_icon.png d314dfdbc61de99cfe478c2c161450
 file /mnt/sbdata/applets/AirPlay/strings.txt 51231d65b0eac9c8cc9d4c7a1a05d600 -
 file /mnt/sbdata/applets/AirPlay/uesr-airplay 4a7189e3ae4a901086a2877e95d06603 -
 file /mnt/sbdata/applets/AlarmSnooze/AlarmSnoozeApplet.lua d51fccc2dc01dbbcc960f60f8adf050d be9be31a9d252277624829aeb25a17c3
-file /mnt/sbdata/applets/Audiobookshelf/AudiobookshelfApplet.lua f15f9b98e56f16d4538f51ffdc20dcf8 -
+file /mnt/sbdata/applets/Audiobookshelf/AudiobookshelfApplet.lua d8fe9cd475d8972069ce3b284ee8958f -
 file /mnt/sbdata/applets/Audiobookshelf/AudiobookshelfMeta.lua c216b9109a081fc1dc7560fb35e523c8 -
-file /mnt/sbdata/applets/Audiobookshelf/strings.txt 8a541fe393f3b67e1dbaf50b93b5dde8 -
+file /mnt/sbdata/applets/Audiobookshelf/strings.txt ff3af4261643597068c153465ff7da10 -
 file /mnt/sbdata/applets/Bandcamp/BandcampApplet.lua fd5c6de0ddfcbf6e72755591cb2d60e5 -
 file /mnt/sbdata/applets/Bandcamp/BandcampMeta.lua 262a458957ffe145e466cd82da64ac36 -
 file /mnt/sbdata/applets/Bandcamp/bandcamp_icon.png fa21074b16a4f5a571dbbfc60e2816e3 -

@@ -9,20 +9,28 @@ screen.
 What it does
 ------------
 
-- **Continue listening** is the first entry of the applet menu and of the Home
-  row: the book the server lists as in progress with the newest progress write is
-  opened at the track that contains the saved position.
+- **Continue listening** is the first entry of the applet menu: it lists the books
+  in progress, newest first, with author, percent and position, and opens the one
+  picked at the track that contains its saved position. The preset key skips the
+  list and resumes the newest one directly.
 - **Browse**: books A-Z, recently added, series (a series opens its books),
-  authors (their books come from a search by name, because the item query does
-  not filter by author on server 3.0.1) and free-text search. A book's screen
-  offers Play, Resume at <position> and its details.
+  authors (opens the author's books) and free-text search. Lists are ordered by
+  the server where it honours the sort (`sort=media.metadata.title` for books,
+  `sort=name` for authors and series — a bare `sort=title` is silently ignored)
+  and by title on the device for search results. A book's screen offers Resume at
+  <position>, Play from start and its details.
 - **An audiobook is a queue of tracks.** Each audio file is handed to Standalone
   Radio's StreamPlayer as an ordinary "episode" station; when a track ends the
   next one is handed over. Forward/back on the device move within the book while
   a book is playing and are the stock keys otherwise.
 - **The Now Playing screen is the stock one**: StreamPlayer publishes the station
   to Standalone Base, so the radio's own screen draws title, author, track number
-  and the cover, and Pause/Stop/the knob work as they always do.
+  and the cover, and Pause/Stop/the knob work as they always do. `duration_ms`
+  must be an integer — sbbase parses it with `strtoull` and answers
+  `400 invalid_track` (leaving the screen empty) for a fractional value.
+- **Play** while a book owns the audio resumes a pause, shows the screen while it
+  runs, and continues from the position the player holds after a stop — the stock
+  handler would restart the whole station, replaying the chapter.
 - **Progress is written back** to `/api/session/<id>/sync` every 30 s, on a track
   change and when playback pauses or stops, so the phone app and the radio agree.
 
@@ -77,6 +85,8 @@ Files
 
 API calls used: `GET /api/libraries`, `GET /api/libraries/:id/items`,
 `/series`, `/authors`, `/search`, `GET /api/items/:id`,
+`GET /api/authors/:id?include=items` (an author's books: neither the item query's
+author filter nor a search by name returns them on server 3.0.1),
 `POST /api/items/:id/play` (`forceDirectPlay`), `GET /api/me`,
 `GET /api/me/items-in-progress`, `POST /api/session/:id/sync`, and the streams
 `GET /api/items/:id/file/:ino?token=<key>` (the player sends no headers, so the
