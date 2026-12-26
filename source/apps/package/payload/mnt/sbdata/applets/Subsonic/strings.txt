@@ -1,0 +1,267 @@
+SUBSONIC
+	EN	Subsonic
+	DE	Subsonic
+SUBSONIC_SETTINGS
+	EN	Server settings
+	DE	Servereinstellungen
+SUBSONIC_BROWSE_ARTISTS
+	EN	Artists
+	DE	Interpreten
+SUBSONIC_BROWSE_ALBUMS
+	EN	Albums
+	DE	Alben
+SUBSONIC_BROWSE_SONGS
+	EN	Random songs
+	DE	Zufällige Titel
+SUBSONIC_BROWSE_PLAYLISTS
+	EN	Playlists
+	DE	Wiedergabelisten
+SUBSONIC_BROWSE_FOLDERS
+	EN	Folders
+	DE	Ordner
+SUBSONIC_BROWSE_STARRED
+	EN	Starred
+	DE	Favoriten
+SUBSONIC_BROWSE_SEARCH
+	EN	Search
+	DE	Suche
+SUBSONIC_BROWSE_RECENT
+	EN	Recently added
+	DE	Kürzlich hinzugefügt
+SUBSONIC_BROWSE_MOST_PLAYED_ALBUMS
+	EN	Most played albums
+	DE	Meistgespielte Alben
+SUBSONIC_BROWSE_GENRES
+	EN	Genres
+	DE	Genres
+SUBSONIC_BROWSE_PODCASTS
+	EN	Podcasts
+	DE	Podcasts
+SUBSONIC_BROWSE_BOOKMARKS
+	EN	Bookmarks
+	DE	Lesezeichen
+SUBSONIC_QUEUE
+	EN	Subsonic queue
+	DE	Subsonic-Warteschlange
+SUBSONIC_PLAY_NOW
+	EN	Play now
+	DE	Jetzt abspielen
+SUBSONIC_OPEN
+	EN	Open
+	DE	Öffnen
+SUBSONIC_PLAY_NEXT
+	EN	Play next
+	DE	Als Nächstes abspielen
+SUBSONIC_ADD_TO_QUEUE
+	EN	Add to queue
+	DE	Zur Warteschlange hinzufügen
+SUBSONIC_REMOVE_FROM_QUEUE
+	EN	Remove from queue
+	DE	Aus Warteschlange entfernen
+SUBSONIC_ADD_FAVORITE
+	EN	Add to favorites
+	DE	Zu Favoriten hinzufügen
+SUBSONIC_REMOVE_FAVORITE
+	EN	Remove from favorites
+	DE	Aus Favoriten entfernen
+SUBSONIC_ADD_TO_PLAYLIST
+	EN	Add to playlist
+	DE	Zur Wiedergabeliste hinzufügen
+SUBSONIC_CREATE_PLAYLIST
+	EN	Create playlist
+	DE	Wiedergabeliste erstellen
+SUBSONIC_PRESET_SAVED
+	EN	Favorite %d: added %s
+	DE	Favorit %d: %s hinzugefügt
+SUBSONIC_PRESET_EMPTY
+	EN	Favorite %s is empty
+	DE	Favorit %s ist leer
+SUBSONIC_PRESET_DUPLICATE
+	EN	Favorite %s already contains this item
+	DE	Favorit %s enthält diesen Eintrag bereits
+SUBSONIC_FAVORITE_LIST
+	EN	Favorite %d
+	DE	Favorit %d
+SUBSONIC_FAVORITE_LISTS
+	EN	Favorite lists
+	DE	Favoritenlisten
+SUBSONIC_REMOVE_FROM_FAVORITE_LIST
+	EN	Remove from this favorite list
+	DE	Aus dieser Favoritenliste entfernen
+SUBSONIC_NOW_PLAYING
+	EN	Now Playing
+	DE	Aktuelle Wiedergabe
+SUBSONIC_PAUSE
+	EN	Pause
+	DE	Pause
+SUBSONIC_RESUME
+	EN	Resume
+	DE	Fortsetzen
+SUBSONIC_STOP
+	EN	Stop
+	DE	Stopp
+SUBSONIC_NEXT
+	EN	Next
+	DE	Weiter
+SUBSONIC_PREVIOUS
+	EN	Previous
+	DE	Zurück
+SUBSONIC_SEEK_BACK
+	EN	Back 10 seconds
+	DE	10 Sekunden zurück
+SUBSONIC_SEEK_FORWARD
+	EN	Forward 10 seconds
+	DE	10 Sekunden vor
+SUBSONIC_VOLUME_DOWN
+	EN	Volume down
+	DE	Leiser
+SUBSONIC_VOLUME_UP
+	EN	Volume up
+	DE	Lauter
+SUBSONIC_STATUS
+	EN	Playback status
+	DE	Wiedergabestatus
+SUBSONIC_SERVER
+	EN	Server
+	DE	Server
+SUBSONIC_PORT
+	EN	Port
+	DE	Port
+SUBSONIC_BASE_PATH
+	EN	API path
+	DE	API-Pfad
+SUBSONIC_USER_A
+	EN	User A
+	DE	Benutzer A
+SUBSONIC_USER_B
+	EN	User B
+	DE	Benutzer B
+SUBSONIC_USERNAME_A
+	EN	User A username
+	DE	Benutzername für A
+SUBSONIC_API_KEY_A
+	EN	User A API key
+	DE	API-Schlüssel für A
+SUBSONIC_USERNAME_B
+	EN	User B username
+	DE	Benutzername für B
+SUBSONIC_API_KEY_B
+	EN	User B API key
+	DE	API-Schlüssel für B
+SUBSONIC_CODEC
+	EN	Default codec
+	DE	Standard-Codec
+SUBSONIC_TRANSCODE
+	EN	Convert formats
+	DE	Formate umwandeln
+SUBSONIC_TRANSCODE_AUTO
+	EN	auto
+	DE	automatisch
+SUBSONIC_TRANSCODE_ALWAYS
+	EN	always
+	DE	immer
+SUBSONIC_TRANSCODE_NEVER
+	EN	never
+	DE	nie
+SUBSONIC_BUFFER
+	EN	Startup buffer (KB)
+	DE	Startpuffer (KB)
+SUBSONIC_SAVED
+	EN	Saved
+	DE	Gespeichert
+SUBSONIC_EMPTY
+	EN	No items found
+	DE	Keine Einträge gefunden
+SUBSONIC_ERROR
+	EN	Subsonic request failed
+	DE	Subsonic-Anfrage fehlgeschlagen
+SUBSONIC_INVALID_RESPONSE
+	EN	The server returned an invalid response.
+	DE	Der Server hat eine ungültige Antwort gesendet.
+SUBSONIC_API_UNKNOWN
+	EN	Unknown Subsonic API error.
+	DE	Unbekannter Subsonic-API-Fehler.
+SUBSONIC_NOT_CONFIGURED
+	EN	Set the server, username and API key in Server settings.
+	DE	Server, Benutzername und API-Schlüssel in den Servereinstellungen eingeben.
+SUBSONIC_DNS_FAILED
+	EN	Could not resolve server: %s
+	DE	Servername konnte nicht aufgelöst werden: %s
+SUBSONIC_ARTIST
+	EN	Artist
+	DE	Interpret
+SUBSONIC_ALBUM
+	EN	Album
+	DE	Album
+SUBSONIC_ARTIST_PREFIX
+	EN	Artist: %s
+	DE	Interpret: %s
+SUBSONIC_ALBUM_PREFIX
+	EN	Album: %s
+	DE	Album: %s
+SUBSONIC_BOOKMARK
+	EN	bookmark
+	DE	Lesezeichen
+SUBSONIC_STATUS_EVENT
+	EN	Event: %s
+	DE	Ereignis: %s
+SUBSONIC_STATUS_BYTES
+	EN	Bytes received: %s
+	DE	Empfangene Bytes: %s
+SUBSONIC_STATUS_BUFFER
+	EN	Decode buffer: %s / %s
+	DE	Decoder-Puffer: %s / %s
+SUBSONIC_STATUS_OUTPUT
+	EN	Output time: %s ms
+	DE	Ausgabezeit: %s ms
+SUBSONIC_STATUS_TRACKS
+	EN	Tracks started: %s
+	DE	Gestartete Titel: %s
+
+SUBSONIC_SCROBBLE
+	EN	Scrobbling
+	DE	Scrobbeln
+
+SUBSONIC_ON
+	EN	On
+	DE	An
+
+SUBSONIC_OFF
+	EN	Off
+	DE	Aus
+
+SUBSONIC_PLAY_FAILED
+	EN	Could not play track: %s
+	DE	Titel konnte nicht abgespielt werden: %s
+
+SUBSONIC_SHUFFLE
+	EN	Shuffle
+	DE	Zufallswiedergabe
+
+SUBSONIC_REPEAT
+	EN	Repeat
+	DE	Wiederholen
+
+SUBSONIC_PLAY_OPTIONS
+	EN	Playback options
+	DE	Wiedergabe-Optionen
+
+SUBSONIC_SERVER_SETTINGS
+	EN	Subsonic server
+	DE	Subsonic-Server
+
+SUBSONIC_MUTED
+	EN	Muted
+	DE	Stumm
+
+SUBSONIC_UNMUTED
+	EN	Sound on
+	DE	Ton an
+
+SUBSONIC_LOADING
+	EN	Loading...
+	DE	Wird geladen...
+
+SUBSONIC_TIMEOUT
+	EN	Server not responding
+	DE	Server antwortet nicht
