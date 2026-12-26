@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Version | 2.2.1.383_hf |
+| Version | 2.2.1.385_hf |
 | Supported devices | UE Smart Radio and Squeezebox Radio, hardware revision below 9 (Atheros AR6002 Wi-Fi chip, revision 2) |
 | Required firmware | Squeezebox Radio firmware with Linux kernel 2.6.26.8-rt16: Logitech 7.4.0 to 7.7.3, Community Firmware 8 and 9. SSH enabled. |
 
@@ -23,9 +23,9 @@ Resolved issues, changed defaults and known issues are listed in `RELEASE_NOTES.
 Supported:
 
 - UE Smart Radio and Squeezebox Radio with hardware revision below 9 (AR6002 revision 2, TARGET_VERSION 0x20000188).
-- Firmware with kernel release 2.6.26.8-rt16. Verified against twenty firmware images: the twelve Logitech builds from
+- Firmware with kernel release 2.6.26.8-rt16. Verified against twenty-one firmware images: the twelve Logitech builds from
   7.4.0 r7790 to 7.7.3 r16676, and Community Firmware 8.0.1 r16924, 8.5.0 r16962, 8.5.3 r16974, 9.0.1 r17084 and
-  9.0.2 r17124, r17146, r17157 and r17160.
+  9.0.2 r17124, r17146, r17157, r17160 and r17164.
 
 Not supported:
 
@@ -45,7 +45,7 @@ checks pass.
 
 ### UE Smart Radio Toolkit
 
-1. Copy `wifi-2.2.1.383_hf.zip` to the Toolkit's Packages folder.
+1. Copy `wifi-2.2.1.385_hf.zip` to the Toolkit's Packages folder.
 2. Select the radio. On the Wi-Fi update card, click Select package and choose this package.
 3. Click the Install or Update button. The radio restarts when the installation is complete.
 
@@ -108,7 +108,7 @@ After the restart, over SSH:
     # Expected: 32
 
     head -n 1 /etc/ar6000/VERSION
-    # Expected: package 2.2.1.383_hf (the custom firmware/driver package)
+    # Expected: package 2.2.1.385_hf (the custom firmware/driver package)
 
     sh /etc/ar6000/install.sh --check
     # Reports compatibility and the guard status for this boot
@@ -145,9 +145,13 @@ Restart the radio after each change.
 | Create `/etc/ar6000.nofollow` | Disables following of access point channel switches. |
 | Create `/etc/ar6000.nounhold` | Disables the rejoin helper. |
 | `activescan=on` in `/etc/wlan.conf` | Enables active scanning. The default is passive scanning. |
-| `filterall=on`, `maxperf=on`, `gonly=on` in `/etc/wlan.conf` | Enable `--filter=all`, `--power maxperf` and 802.11g-only mode. All are off by default, as in Community Firmware 9.0.2. The Logitech 7.x start script always enabled the first two. |
+| `maxperf=off` in `/etc/wlan.conf` | Turns Wi-Fi power saving on. The package turns it off when it is first installed, as in the Logitech firmware. On Community Firmware 9 the setting is also in the menu: Settings > Advanced > Networking > Wifi Robustness Options > Enable 'Power Maxperf'. |
+| `filterall=on`, `gonly=on` in `/etc/wlan.conf` | Enable `--filter=all` and 802.11g-only mode. Both are off by default, as in Community Firmware 9.0.2. |
 
 The `/etc/wlan.conf` settings apply with both the package and the stock driver.
+
+The radio's menu warns that Power Maxperf may trigger Wi-Fi issues. Those issues are caused by long messages from modern
+routers. The package prevents them.
 
 ## Firmware Updates
 
@@ -155,8 +159,8 @@ A firmware update preserves `/etc`, including `/etc/ar6000`.
 
 | Updated to | Behavior |
 |---|---|
-| Community Firmware 9.0.1 and later | The update sets the package start script aside. The first boot uses the stock driver. The guard then restores the package start script, and the package is active from the next restart. |
-| Logitech 7.x, Community Firmware 8 | The first Wi-Fi start uses the stock driver. The guard then restores the package scripts, and the package is active from the next restart or the one after. |
+| Community Firmware 9.0.1 and later | The update sets the package start script aside. The first boot uses the stock driver. The guard then restores the package start script and restarts the radio once; the package is active after that restart. |
+| Logitech 7.x, Community Firmware 8 | The first Wi-Fi start uses the stock driver. The guard then restores the package scripts and restarts the radio once or twice; the package is active after that. |
 | An unsupported firmware | The package scripts are removed and the stock Wi-Fi software is used. The files in `/etc/ar6000` remain and are checked again after the next firmware change. |
 | Factory reset | The package is erased. Install it again. |
 
@@ -173,9 +177,10 @@ runs with both the package and the stock driver, and logs with the tag `wifi-unh
 |---|---|
 | Rejoin after a router restart | After a slow or failed join, `wpa_supplicant` 2.9 can place the network on a temporary hold and end every association until the radio is restarted. The helper clears the hold and the failure counts. |
 | No 30-second wait | After a failed join, `wpa_supplicant` can wait 30 seconds for a scan-complete signal that the driver does not send. The helper requests a scan, which sends the signal. |
+| Wi-Fi network switched back on | After a failed connection attempt, the radio's network menu saves the Wi-Fi network as disabled, and the radio does not connect again, even after a restart. The helper enables the network again: at the next start, or after about a minute. |
 | Return to Wi-Fi when Ethernet is unplugged | When the Ethernet link is lost, the helper switches the radio to the Wi-Fi network it last used (recorded in `/etc/wifi-last`). Without a saved Wi-Fi network the radio stays on Ethernet. |
 
-A network that was disabled by the user is not re-enabled by the first two functions.
+While Ethernet is the active connection, a disabled Wi-Fi network stays disabled.
 
 With `wpa_supplicant` 2 and later (Community Firmware 9) the helper responds to `wpa_supplicant` events. With
 `wpa_supplicant` 0.6.9 (Logitech 7.x) it reads the connection state every 3 seconds.
@@ -191,7 +196,8 @@ Manually, on the radio:
 The uninstaller disables the package, restores the firmware's `/etc/init.d/wlan` and `/etc/network/wpa_action` (or a
 file saved by `--force`), removes the package block from `/etc/init.d/rcS.local`, and removes `/etc/ar6000`,
 `/etc/ar6000.custom`, `/etc/ar6000.boots`, `/etc/ar6000.nofollow`, `/etc/ar6000.stock`, `/etc/ar6000.nounhold` and
-`/etc/wifi-last`. The stock Wi-Fi software is used after the restart.
+`/etc/wifi-last`. The `maxperf` setting in `/etc/wlan.conf` returns to its earlier value unless it was changed after the
+installation. The stock Wi-Fi software is used after the restart.
 
 `sh /tmp/firmware-driver/install.sh --uninstall`, run from the package folder, does the same. Uninstallation does not
 change the kernel.

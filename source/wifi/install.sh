@@ -47,6 +47,9 @@ ACT=$ETC/network/wpa_action
 WLAN=$ETC/init.d/wlan
 RCL=$ETC/init.d/rcS.local
 FLAG=$ETC/ar6000.custom
+# the firmware's file of Wi-Fi settings, and the package's note of what its maxperf line was before the install
+WCONF=$ETC/wlan.conf
+PERF=$HOME_DIR/maxperf
 DATA_FILES="ar6000.ko athwlan.bin VERSION wlan.known action.known"
 SCRIPT_FILES="loadAR6000l.sh wpa_action wlan wifi-unhold.sh guard.sh"
 # the package's description for the UE Smart Radio Toolkit (from 2.2.1.381_hf), at the top of the package: kept in
@@ -58,7 +61,7 @@ MARK="custom firmware/driver package"
 STOCK_WLAN_902=44d9b02f2d63b151682de7e5381f8932
 # the firmware builds the package's files were checked against on a computer (for messages only: what the package
 # does on a radio is decided from the radio itself, see install/etc/ar6000/guard.sh)
-CHECKED="7.4.0 r7790|7.4.1 r7915|7.4.2 r8423|7.5.0 r8673|7.5.3 r9283|7.5.3 r9377|7.5.4 r9408|7.6.2 r9545|7.7.0 r9546|7.7.1 r9557|7.7.2 r9663|7.7.3 r16676|8.0.1 r16924|8.5.0 r16962|8.5.3 r16974|9.0.1 r17084|9.0.2 r17124|9.0.2 r17146|9.0.2 r17157|9.0.2 r17160"
+CHECKED="7.4.0 r7790|7.4.1 r7915|7.4.2 r8423|7.5.0 r8673|7.5.3 r9283|7.5.3 r9377|7.5.4 r9408|7.6.2 r9545|7.7.0 r9546|7.7.1 r9557|7.7.2 r9663|7.7.3 r16676|8.0.1 r16924|8.5.0 r16962|8.5.3 r16974|9.0.1 r17084|9.0.2 r17124|9.0.2 r17146|9.0.2 r17157|9.0.2 r17160|9.0.2 r17164"
 # md5 of the files earlier versions of this package installed (up to 2.2.1.377, in /lib/atheros and /etc)
 OLD_LOAD="aec8b0826e28e1b565700d29f56f8db1 0b2c1b851dcd2f54dd03a94ff4bdacf5 6b369f57a5b7d5793986db8f73740ba7 1234140fd7d1aeb82b753673a325b5db d5950c07d69f91177209bd782fd53a71 cf27aa508e480e077eca4edf50b42727 b42812e5decf921c206c58670786648a 9c4be10c8057bc678e4cb421bda06509 2d4b760c1e0f4a833b0ebd8292844281"
 OLD_ACT="0849b908d4536f9dee67dfc7dde5d639 405ccf27199a689a57ac369c4f09a7a5 77dfdc65848782daa2bd2d9e2252d9ec 3284632784e6e6bbacd093cbbfc01a71 bd8eaf77c9189fad0cab4c674482b258 59c85d9a0b2f48b7fc71ef7d7d038594"
@@ -155,6 +158,58 @@ place() {
 		return 0
 	fi
 	put "$SRC/$1" $HOME_DIR/$1 $2
+}
+
+perf_value() { sed -n 's/^maxperf=//p' $WCONF 2>/dev/null | tail -n 1; }
+
+perf_write() {
+	# the maxperf line of /etc/wlan.conf: $1 in its place (at the end when there is none), or taken out when $1 is
+	# empty. The other lines stay as they are.
+	w=$WCONF
+	[ -f $w ] || w=/dev/null
+	awk -v l="$1" '/^maxperf=/ { if (!d && l != "") print l; d = 1; next } { print } END { if (!d && l != "") print l }' $w > $WCONF.new && chmod 644 $WCONF.new && mv $WCONF.new $WCONF || fail "could not write $WCONF"
+}
+
+perf_off() {
+	# the chip's power saving off (maxperf=on), as the Logitech firmware has it. Done once: from then on the setting is
+	# the user's, who has it in the radio's menu, and a later install leaves it.
+	if [ ! -f $PERF ]; then
+		if [ ! -f $PERF.was ]; then
+			v=`perf_value`
+			[ -n "$v" ] || v=none
+			[ -f $WCONF ] || v=nofile
+			l=firmware
+			[ ! -f $STORE/etc/wlan.conf ] || l=changed
+			echo "$v $l `md5 $WCONF`" > $PERF.tmp && mv $PERF.tmp $PERF.was || fail "could not write $PERF"
+		fi
+		[ "`perf_value`" = on ] || perf_write maxperf=on
+		[ "`perf_value`" = on ] || fail "could not set maxperf=on in $WCONF"
+		mv $PERF.was $PERF || fail "could not write $PERF"
+	fi
+	if [ "`perf_value`" = on ]; then
+		say "Wi-Fi power saving is off (maxperf=on in /etc/wlan.conf)"
+	else
+		say "Wi-Fi power saving is on, as set on this radio (maxperf in /etc/wlan.conf)"
+	fi
+}
+
+perf_back() {
+	# the maxperf line as it was before the install, unless it was changed since
+	m=$PERF
+	[ -f $m ] || m=$PERF.was
+	[ -f $m ] || return 0
+	read v l sum < $m
+	if [ "$v" != on ] && [ "`perf_value`" = on ]; then
+		case $v in none|nofile) perf_write "" ;; *) perf_write "maxperf=$v" ;; esac
+	fi
+	# nothing of the package's or the user's in the file: its copy is taken out of the writable layer, so that the
+	# firmware's own file shows again, or none where the firmware has none
+	if [ -f $WCONF ] && [ ! -s $WCONF ] || { [ $l = firmware ] && [ "`md5 $WCONF`" = "$sum" ]; }; then
+		rm -f $STORE/etc/wlan.conf
+		sync
+		if [ -n "$AR6K_TEST_UNION" ]; then $AR6K_TEST_UNION "$R" /etc/wlan.conf; fi
+	fi
+	return 0
 }
 
 uncover() {
@@ -483,6 +538,7 @@ install_pkg() {
 		say "moved from /lib/atheros/custom to /etc/ar6000; /lib/atheros/custom is removed"
 	fi
 	rcl_add
+	perf_off
 	rm -f $ETC/ar6000.boots $HOME_DIR/refused
 	touch $FLAG
 	sync
@@ -555,8 +611,9 @@ uninstall_pkg() {
 	rcl_remove
 	sync
 	if [ -f $WLAN.preupgrade ] && grep -q "$MARK" $WLAN.preupgrade; then rm -f $WLAN.preupgrade; fi
+	perf_back
 	# what an interrupted run of this installer may have left beside the files it writes
-	rm -f $WLAN.new $ACT.new $RCL.new $LIB/loadAR6000l.sh.new $OLD_HLP_FILE.new
+	rm -f $WCONF.new $WLAN.new $ACT.new $RCL.new $LIB/loadAR6000l.sh.new $OLD_HLP_FILE.new
 	rm -f $ETC/ar6000.boots $ETC/ar6000.nofollow $ETC/ar6000.stock $ETC/ar6000.nounhold $ETC/wifi-last
 	rm -rf $OLD
 	[ ! -e $OLD ] || fail "could not remove $OLD"

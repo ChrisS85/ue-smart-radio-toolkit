@@ -1,6 +1,6 @@
-# Release Notes — Custom Wi-Fi Package 2.2.1.383_hf
+# Release Notes — Custom Wi-Fi Package 2.2.1.385_hf
 
-Package Version: 2.2.1.383_hf
+Package Version: 2.2.1.385_hf
 Applies To: UE Smart Radio and Squeezebox Radio (AR6002 revision 2, hardware revision below 9)
 Required OS: Squeezebox Radio firmware with Linux kernel 2.6.26.8-rt16 (Logitech 7.4.0 to 7.7.3, Community Firmware 8 and 9)
 
@@ -60,6 +60,9 @@ Based on stock Atheros firmware 2.1.2.62 with 102 functions corrected and the re
 - The rejoin helper `/etc/ar6000/wifi-unhold.sh` clears `wpa_supplicant` 2.9's temporary hold on the network, which after one slow join (for example a router restart) could keep the radio from rejoining until it was rebooted, and it ends the 30-second scan wait after a failed join.
 - Resolves an issue where the radio appeared on the network as `SqueezeboxRadio` instead of its own name: the rejoin helper's DHCP requests, which usually obtain the lease after a join, sent that fixed name. They now send the radio's configured hostname (`/etc/hostname`), as `wpa_action` does.
 - Resolves an issue where a radio name ending in "r" lost that letter when sent to the router (for example, Radio-Rear appeared as Radio-Rea).
+- Resolves an issue where the radio had no Wi-Fi after a firmware update. The radio now restarts automatically to restore it.
+- Resolves an issue where Wi-Fi stayed off after a failed attempt to join a network. The network is now re-enabled automatically.
+- Resolves an issue where an idle radio repeatedly lost its Wi-Fi connection. Wi-Fi power saving is now off by default. The Wi-Fi issues the radio's menu warns about are prevented by the package.
 
 ## Other Changes
 
@@ -80,10 +83,10 @@ Features, diagnostics and installer behavior.
 - All package files are in `/etc/ar6000` (driver, chip firmware, `VERSION`, load script, start script, connect action, rejoin helper, guard, a copy of the installer, and in `own/` the original start script and connect action). Only `/etc/init.d/wlan` and `/etc/network/wpa_action` are replaced, and one marked block is added to `/etc/init.d/rcS.local`. Nothing is written to `/lib`; the stock tools and chip data are used in place.
 - A start with the package driver and firmware that fails (driver not loading, firmware download failing, chip not ready) loads the stock driver and firmware in the same start, so Wi-Fi is available. The failure is counted; after two in a row, the next boot uses the stock driver and firmware.
 - A kernel that rejects the package driver: the stock driver and firmware are loaded in the same start. The rejection is recorded for that kernel and driver, logged, and not counted as a failed start.
-- After a firmware update, a guard that runs at the end of every boot restores the package start script, and the package is active from the next restart.
-- Compatibility is checked on the radio, not from a list of firmware versions: kernel release 2.6.26.8-rt16, hardware revision below 9, firmware other than the UE Smart Radio firmware (version 10 and later), the stock load script the package was built from, and a recognized start script and connect action. A start script with unrecognized lines is kept in use, with only its load-script calls changed. Verified against twenty firmware images (Logitech 7.4.0 r7790 to 7.7.3 r16676, Community Firmware 8.0.1, 8.5.0, 8.5.3, 9.0.1 and four builds of 9.0.2). Whether a kernel accepts the driver is determined when the driver is loaded.
+- After a firmware update, a guard that runs at the end of every boot restores the package start script and restarts the radio once; the package is active after that restart.
+- Compatibility is checked on the radio, not from a list of firmware versions: kernel release 2.6.26.8-rt16, hardware revision below 9, firmware other than the UE Smart Radio firmware (version 10 and later), the stock load script the package was built from, and a recognized start script and connect action. A start script with unrecognized lines is kept in use, with only its load-script calls changed. Verified against twenty-one firmware images (Logitech 7.4.0 r7790 to 7.7.3 r16676, Community Firmware 8.0.1, 8.5.0, 8.5.3, 9.0.1 and four builds of 9.0.2). Whether a kernel accepts the driver is determined when the driver is loaded.
 - At every Wi-Fi start the package load script runs the compatibility checks. If they fail, the stock `/lib/atheros/loadAR6000l.sh` runs unchanged. The reason is logged and written to `/tmp/ar6000.gate`.
-- The `/etc/wlan.conf` settings apply on every firmware and with both the package and the stock driver: `--filter=all`, `--power maxperf` and g-only mode are off unless `/etc/wlan.conf` enables them (the Logitech 7.x start script always enabled the first two), and scanning is passive unless `/etc/wlan.conf` sets `activescan=on`.
+- The `/etc/wlan.conf` settings apply on every firmware and with both the package and the stock driver: `--filter=all` and g-only mode are off unless `/etc/wlan.conf` enables them, `--power maxperf` is on unless `/etc/wlan.conf` sets `maxperf=off`, and scanning is passive unless `/etc/wlan.conf` sets `activescan=on`.
 - `install.sh`: `--uninstall` can be run from the copy on the radio (`/etc/ar6000/install.sh`), which also provides `--check`; checks the chip revision; replaces a package script that was modified after installation only with `--force`; enables the package only after every file is installed and verified; clears the start counter and reports `/etc/ar6000.stock`; checks free space for each file; every step can be repeated after an interruption; documented exit codes.
 - `package.ini`, `state.sh` and `MD5SUMS` are used by the UE Smart Radio Toolkit. `install.sh` keeps `package.ini` and `state.sh` in `/etc/ar6000`; `--uninstall` removes them with the rest of `/etc/ar6000`.
 
@@ -103,6 +106,7 @@ Features, diagnostics and installer behavior.
 | Driver (`ar6000.ko`) | `irqpoll_classify` | `0` (diagnostic counters off) | Not present |
 | Driver (`ar6000.ko`) | `join_disc_match` | `1` (only the answer to a join's own disconnect request is hidden) | Not present |
 | Driver (`ar6000.ko`) | `associe_custom` | `0` (association elements sent as binary events only) | Not present |
+| Settings file (`/etc/wlan.conf`) | `maxperf` | `on` (Wi-Fi power saving off) | `off` |
 | Load script (`loadAR6000l.sh`) | Scan mode | Passive (`activescan` off unless `/etc/wlan.conf` sets `activescan=on`) | Active scanning |
 | Load script (`loadAR6000l.sh`) | Passive dwell | `120` ms per channel | `50` ms per channel |
 
@@ -110,7 +114,7 @@ Features, diagnostics and installer behavior.
 
 - Beacons and probe responses longer than 800 bytes are processed from their first 800 bytes only. A network whose WMM (QoS) element lies beyond that point is joined without WMM; a WPA1-only network whose WPA1 element lies beyond it cannot be joined. Turning off WPS or extra vendor elements on the router's 2.4 GHz band shortens its beacons.
 - If two boots in a row are interrupted within 3 minutes of starting (for example, the radio is unplugged twice in quick succession), the third boot uses the stock driver and firmware once. `/tmp/fw_in_use` and the `wlan:` log lines show this. The following boot returns to the package.
-- After a firmware update the radio uses the stock Wi-Fi driver for one boot, or for two boots on firmware that does not set the start script aside (Logitech 7.x, Community Firmware 8), before the package is active again. `/tmp/ar6000.guard` and the `wlan: guard:` log lines show the status.
+- After a firmware update the radio uses the stock Wi-Fi driver for one boot, or for two boots on firmware that does not set the start script aside (Logitech 7.x, Community Firmware 8), before the package is active again; the radio restarts by itself in between. `/tmp/ar6000.guard` and the `wlan: guard:` log lines show the status.
 - Reactivation after a firmware update depends on the package block in `/etc/init.d/rcS.local`. If another program rewrites that file without the block, or the file is not executable, the package stays disabled after an update until `install.sh` is run again.
 - On Logitech firmware 7.x the rejoin helper detects a join or a disconnect at its next poll, up to 3 seconds later.
 

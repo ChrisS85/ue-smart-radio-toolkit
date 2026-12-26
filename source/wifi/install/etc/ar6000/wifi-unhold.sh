@@ -106,6 +106,27 @@ to_wifi() {
     joined=0; quiet=0; held=0; lifted=0
 }
 
+# The radio's network menu saves a network as switched off (flag DISABLED) after a join that failed, and nothing else
+# switches it on again, not even a restart. When Wi-Fi is the active connection and no saved network is on, the
+# active one ($1, spaces as _) is switched on and saved here: at the first look after a start, and later on after ten
+# looks (about a minute), so that the menu is not disturbed while it is in use. Fails when the network is not saved.
+switch_on() {
+    id=`wpa_cli -i $IF list_networks 2>/dev/null | grep '^[0-9]' | tr ' ' '_' | while IFS='	' read -r n s x; do
+        [ "$s" = "$1" ] && { echo $n; break; }
+    done`
+    [ -n "$id" ] || return 1
+    note "the network $1 was switched off: switching it on (id $id)"
+    send enable_network $id
+    send reassociate
+    send save_config
+    iwlist $IF scan >/dev/null 2>&1
+    # the menu also took the interface down: bring it up when the join is reported
+    if ! grep -q "^$IF=" $R/var/run/ifstate 2>/dev/null && ! pidof ifup >/dev/null; then
+        case "$1" in *[!A-Za-z0-9_.-]*) ;; *) pendingup=$1; pend=0 ;; esac
+    fi
+    return 0
+}
+
 wifi_up() {
     ( $R/sbin/ifup eth1=$pendingup >/dev/null 2>&1 3>&- 4<&- & )
     # ifup's address client (udhcpc -a) is slow to bind; a one-shot request through the same action script sets
@@ -121,7 +142,7 @@ setrate() {
 
 # the join was reported (an event), or was seen at a tick
 on_connected() {
-    joined=1; held=0; quiet=0
+    joined=1; held=0; quiet=0; offs=0
     if [ -n "$pendingup" ]; then
         addrchk=8
         wifi_up
@@ -177,10 +198,12 @@ addrchk=0
 shots=0
 gap=0
 lastmem=`cat $LAST 2>/dev/null`
+offs=9
 # A join made before this script started (this package's driver joins 1.5 s after the Wi-Fi start, before
 # /etc/init.d/wlan starts this script) sent its CONNECTED event to nobody here: the address is looked at now, as
 # after a join (the renewing client is started by /etc/network/wpa_action)
 if [ $joined = 1 ]; then
+    offs=0
     # the join's action may also have come before wpa_cli -a listened: run it (it renews, or starts the client)
     $R/etc/network/wpa_action $IF CONNECTED 3>&- 4<&-
     addrchk=8; shots=1; gap=0
@@ -267,7 +290,12 @@ while read line <&4; do
                 *HANDSHAKE*) continue ;;
             esac
             nets=`wpa_cli -i $IF list_networks 2>/dev/null | grep '^[0-9]' | grep -v '\[DISABLED\]'`
-            [ -z "$nets" ] && continue
+            if [ -z "$nets" ]; then
+                offs=`expr $offs + 1`
+                [ $offs -ge 10 ] && switch_on "$now" && offs=0
+                continue
+            fi
+            offs=0
             id=`echo "$nets" | grep 'TEMP-DISABLED' | cut -f1 | head -1`
             if [ -n "$id" ]; then
                 note "not joined and silent: lifting the hold on network $id, scan asked"

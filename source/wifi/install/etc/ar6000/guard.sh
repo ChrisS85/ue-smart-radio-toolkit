@@ -40,6 +40,7 @@ ARMED=$HOME_DIR/armed
 OWN=$HOME_DIR/own
 COVER=$HOME_DIR/wlan.cover
 STATE=$R/tmp/ar6000.guard
+RESTARTED=$HOME_DIR/restarted
 LOGGER=$R/usr/bin/logger
 MARK="custom firmware/driver package"
 PATCHED="$MARK: made from this firmware's own start script"
@@ -285,13 +286,24 @@ start)
 	esac
 	;;
 boot)
+	# One restart per firmware and step ($1: looked, armed), so that the package runs without the user restarting the
+	# radio: until then the radio's own driver runs, which does not join every network. The step is written down and
+	# read back first; without that there is no restart, so the radio can never restart over and over.
+	restart_once() {
+		case "`cat $RESTARTED 2>/dev/null`" in *"[$1 $cur]"*) return ;; esac
+		echo "[$1 $cur]" >> $RESTARTED
+		sync
+		case "`cat $RESTARTED 2>/dev/null`" in *"[$1 $cur]"*) ;; *) return ;; esac
+		log "firmware $cur: restarting the radio once"
+		$R/sbin/reboot
+	}
 	rm -f $STATE
 	[ -f $FLAG ] || exit 0
 	cur=`fwline`
 	kw=`kind $WLAN $D/wlan`
 	if [ "`cat $ARMED 2>/dev/null`" = "$cur" ]; then
 		case $kw in
-		ours|patched) echo "in place" > $STATE ;;
+		ours|patched) echo "in place" > $STATE; rm -f $RESTARTED ;;
 		*)	log "/etc/init.d/wlan is not the package's start script any more; left as it is (install the package again to use it)"
 			echo "waiting: /etc/init.d/wlan is not the package's start script any more" > $STATE ;;
 		esac
@@ -318,7 +330,8 @@ boot)
 	esac
 	case $kw in
 	ours|patched)
-		echo "waiting: the start script of firmware $cur shows after the next restart; the package looks at it then" > $STATE ;;
+		echo "waiting: the start script of firmware $cur shows after the next restart; the package looks at it then" > $STATE
+		restart_once looked ;;
 	own)
 		msg=`arm`
 		rc=$?
@@ -328,6 +341,7 @@ boot)
 			sync
 			log "firmware $cur: the package's start script is in place again; the package runs from the next restart"
 			echo "returns at the next restart (firmware $cur)" > $STATE
+			restart_once armed
 		else
 			msg=`echo "$msg" | grep "^not for this radio" | sed -n 1p`
 			[ -n "$msg" ] || msg="a file could not be written"
