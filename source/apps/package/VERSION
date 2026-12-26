@@ -1,6 +1,6 @@
 Standalone Radio Apps 1.0.14 for 9.0.2 r17164: Base 0.1.37, Radio 0.1.32, SiriusXM 0.1.71, iHeartRadio 0.1.18, Pandora 0.1.22, LiveOne 0.1.29, AirPlay 0.1.46, SoundCloud 0.1.2, Bandcamp 0.1.2
 firmware 9.0.2 r17164
-installer 1700ed837a69139548eeb7b9012260f0
+installer 0d01c96b4b1023e52971ba620c99be13
 file /etc/squeezeplay/config 91356949fe90b05205bdbf50ba99e1e9 -
 file /etc/standalonebase/config.json 7b7a67644ebbdb9b3fdb074df4dee169 -
 file /etc/standalonebase/sb-storage-helper 845db99e058543b2854062ca4b242b11 -
@@ -14,6 +14,9 @@ file /mnt/sbdata/applets/AirPlay/airplay_icon.png d314dfdbc61de99cfe478c2c161450
 file /mnt/sbdata/applets/AirPlay/strings.txt 51231d65b0eac9c8cc9d4c7a1a05d600 -
 file /mnt/sbdata/applets/AirPlay/uesr-airplay 4a7189e3ae4a901086a2877e95d06603 -
 file /mnt/sbdata/applets/AlarmSnooze/AlarmSnoozeApplet.lua d51fccc2dc01dbbcc960f60f8adf050d be9be31a9d252277624829aeb25a17c3
+file /mnt/sbdata/applets/Audiobookshelf/AudiobookshelfApplet.lua b4c49c9745a2d9745faa83855e52cb9d -
+file /mnt/sbdata/applets/Audiobookshelf/AudiobookshelfMeta.lua c216b9109a081fc1dc7560fb35e523c8 -
+file /mnt/sbdata/applets/Audiobookshelf/strings.txt 8a541fe393f3b67e1dbaf50b93b5dde8 -
 file /mnt/sbdata/applets/Bandcamp/BandcampApplet.lua fd5c6de0ddfcbf6e72755591cb2d60e5 -
 file /mnt/sbdata/applets/Bandcamp/BandcampMeta.lua 262a458957ffe145e466cd82da64ac36 -
 file /mnt/sbdata/applets/Bandcamp/bandcamp_icon.png fa21074b16a4f5a571dbbfc60e2816e3 -

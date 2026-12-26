@@ -1,0 +1,78 @@
+Audiobookshelf
+==============
+
+An Audiobookshelf client for a radio running Community Firmware plus Standalone
+Radio Apps (UE Smart Radio Toolkit). It browses the server, resumes the book that
+was heard last, and plays it through the firmware's own player and Now Playing
+screen.
+
+What it does
+------------
+
+- **Continue listening** is the first entry of the applet menu and of the Home
+  row: the book the server lists as in progress with the newest progress write is
+  opened at the track that contains the saved position.
+- **Browse**: books A-Z, recently added, series (a series opens its books),
+  authors (their books come from a search by name, because the item query does
+  not filter by author on server 3.0.1) and free-text search. A book's screen
+  offers Play, Resume at <position> and its details.
+- **An audiobook is a queue of tracks.** Each audio file is handed to Standalone
+  Radio's StreamPlayer as an ordinary "episode" station; when a track ends the
+  next one is handed over. Forward/back on the device move within the book while
+  a book is playing and are the stock keys otherwise.
+- **The Now Playing screen is the stock one**: StreamPlayer publishes the station
+  to Standalone Base, so the radio's own screen draws title, author, track number
+  and the cover, and Pause/Stop/the knob work as they always do.
+- **Progress is written back** to `/api/session/<id>/sync` every 30 s, on a track
+  change and when playback pauses or stops, so the phone app and the radio agree.
+
+Settings (Settings > Audiobookshelf server, also the applet's own menu entry)
+----------------------------------------------------------------------------
+host, port, API key, library id (empty = the first book library), the preset key
+that means "resume latest audiobook" (0 = none, 1–6), and whether the listening
+position is reported back.
+
+The preset key
+--------------
+
+The radio's preset keys belong to Standalone Radio: it stores the station that is
+playing and plays it back. Slot N is claimed *for resume only while a book is in
+progress*: the applet answers `play_preset_N` first (a listener with a smaller
+priority magnitude than Standalone Radio's own) and asks for the latest book; with
+nothing to resume it declines and the stored station plays. Holding the key still
+assigns a station to that slot.
+
+Which means: with a book in progress, that slot's radio station is shadowed. Set
+the slot to 0 in the settings to give it back.
+
+Limits worth knowing
+--------------------
+
+- **This firmware cannot seek.** A resume therefore starts at the beginning of the
+  track that holds the saved position (up to one file of re-listening, typically
+  a few minutes) and the position written back afterwards is accurate. Exact
+  in-track resume needs a `Range` header, which StreamPlayer cannot send today.
+- **Native formats only**: MP3, FLAC (16-bit/48 kHz), AAC, AIFF, WAV and Ogg play
+  directly. Books whose files this decoder cannot take (m4b/ALAC, Opus) are
+  played through the server's HLS session, which is transcoded — that path starts
+  at the beginning of the book and is not exercised by this library (all 7,108
+  files here are MP3/Ogg).
+- One API key, one server, one library: no per-user accounts, no podcast
+  libraries, no ebook support.
+
+Files
+-----
+
+| File | Role |
+|---|---|
+| `AudiobookshelfMeta.lua` | manifest: services, Home and Settings entries, defaults |
+| `AudiobookshelfApplet.lua` | the applet: API, browsing, the track queue, progress |
+| `strings.txt` | UI strings (token, then `\t<LANG>\t<text>` lines — the leading tab matters) |
+
+API calls used: `GET /api/libraries`, `GET /api/libraries/:id/items`,
+`/series`, `/authors`, `/search`, `GET /api/items/:id`,
+`POST /api/items/:id/play` (`forceDirectPlay`), `GET /api/me`,
+`GET /api/me/items-in-progress`, `POST /api/session/:id/sync`, and the streams
+`GET /api/items/:id/file/:ino?token=<key>` (the player sends no headers, so the
+key rides in the query; Range is supported by the server even though the radio
+does not use it).

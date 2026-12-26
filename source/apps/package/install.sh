@@ -76,9 +76,9 @@ LEB=129024
 MIN_IO=2048
 KERNEL=2.6.26.8-rt16
 MARK="Standalone Radio Apps"
-APPS="StandaloneBase StandaloneRadio SiriusXM IHeartRadio Pandora LiveOne AirPlay SoundCloud Bandcamp"
+APPS="StandaloneBase StandaloneRadio SiriusXM IHeartRadio Pandora LiveOne AirPlay SoundCloud Bandcamp Subsonic UpnpRenderer Audiobookshelf"
 # the apps' settings files and folders under /etc/squeezeplay/userpath, removed by "Remove everything"
-APP_SETTINGS="StandaloneBase StandaloneRadio SiriusXM IHeartRadio Pandora LiveOne AirPlay SoundCloud Bandcamp"
+APP_SETTINGS="StandaloneBase StandaloneRadio SiriusXM IHeartRadio Pandora LiveOne AirPlay SoundCloud Bandcamp Subsonic UpnpRenderer Audiobookshelf"
 SERVER_SETTINGS="ChooseMusicSource Playback SlimDiscovery"
 ETC_FILES="/etc/standalonebase/storage-boot.sh /etc/standalonebase/storage-rebase.sh /etc/standalonebase/sb-storage-helper /etc/standalonebase/config.json /etc/watchdog.conf /etc/squeezeplay/config"
 # md5 of /etc files that earlier manual installs put on a radio: the SDL_image start setting
