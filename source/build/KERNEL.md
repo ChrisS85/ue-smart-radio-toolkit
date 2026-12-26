@@ -78,6 +78,6 @@ source folder.
     MATCH     396d90d2fa42572f51ea38c58d523cd34f75d5567039a1c619a715a8b49d0bd7  kernel/Image
 
 The output is `<work>/out/kernel/Image`, 3,183,648 bytes. The released file is `Image` in
-`kernel-1.0.7.zip`, a file of the GitHub Release v1.0
-(https://github.com/HieronymusFox/ue-smart-radio-toolkit/releases/download/v1.0/kernel-1.0.7.zip). On a difference the script prints `DIFFERENT` with both SHA-256 values and exits with
+`kernel-1.0.9.zip`, a file of the GitHub Release v1.1.2
+(https://github.com/HieronymusFox/ue-smart-radio-toolkit/releases/download/v1.1.2/kernel-1.0.9.zip). On a difference the script prints `DIFFERENT` with both SHA-256 values and exits with
 status 1; the logs are in `<work>/logs`.

@@ -12,9 +12,9 @@ Both programs are the Community Firmware 9.0.2 r17160 builds, patched as binarie
              instructions that log, check that the parent process is alive, wait 2 seconds and open again. The added
              code is appended to the file and loaded through the program header that was the PT_NOTE entry.
 
-The firmware image baby_9.0.2_r17160.bin is the one --firmware names (the .bin, or the published zip that holds it),
-else release/baby_9.0.2_r17160.bin when present, else it is taken out of the published zip, which is found by name
-in a --local folder or downloaded from its address in deps_patches.json. The .bin is checked by SHA-256 either way.
+The firmware image baby_9.0.2_r17160.bin is the one --firmware names (the .bin, or a zip that holds it), else
+release/baby_9.0.2_r17160.bin when present, else it is found by name in a --local folder or downloaded from its address
+in deps_patches.json. The .bin is checked by SHA-256 either way.
 The image is a zip holding root.cramfs; the stock files are read out of that cramfs by the reader below (standard library only) and checked by
 SHA-256 before anything is patched. The outputs go to <work>/out/apps/firmware/ and are compared with expected.sha256.
 """
@@ -123,9 +123,9 @@ def _member_of(zip_path, member, cache):
 
 
 def firmware_image(dep, opts, given=None, download=True):
-    """The path of the firmware image dep describes ({"file", "sha256", "url", "archive_file", "archive_sha256"}):
-    the file given, else release/<file>, else taken out of the published zip (a --local folder, the cache, or its
-    address). Raises common.Failed when it is not at hand or not the published file."""
+    """The path of the firmware image dep describes ({"file", "sha256", "url"}): the file given, else release/<file>,
+    else the file of that name in the cache or a --local folder, else downloaded from its address. Raises common.Failed
+    when it is not at hand or not the published file."""
     name, want = dep["file"], dep["sha256"]
     cache = opts["cache"]
     path = None
@@ -136,21 +136,15 @@ def firmware_image(dep, opts, given=None, download=True):
     elif os.path.isfile(os.path.join(common.REPO, "release", name)):
         path = os.path.join(common.REPO, "release", name)
     else:
-        archive = None
-        cached = os.path.join(cache, dep["archive_file"])
-        for cand in [cached] + list(common._find_local(dep["archive_file"], opts["local"])):
-            if os.path.isfile(cand) and common.sha256(cand) == dep["archive_sha256"]:
-                archive = cand
+        for cand in [os.path.join(cache, name)] + list(common._find_local(name, opts["local"])):
+            if os.path.isfile(cand) and common.sha256(cand) == want:
+                path = cand
+                common.say("FETCH %s: taken from %s" % (dep["name"], cand))
                 break
-        if archive is None:
+        if path is None:
             if not download:
-                raise common.Failed("%s not found: put %s (%s) in a --local folder" % (name, dep["archive_file"],
-                                                                                      dep["url"]))
-            archive = common.fetch({"name": dep["name"], "kind": "archive", "url": dep["url"],
-                                    "sha256": dep["archive_sha256"]}, opts)
-        else:
-            common.say("FETCH %s: taken from %s" % (dep["name"], archive))
-        path = _member_of(archive, name, cache)
+                raise common.Failed("%s not found: put it (%s) in a --local folder" % (name, dep["url"]))
+            path = common.fetch({"name": dep["name"], "kind": "archive", "url": dep["url"], "sha256": want}, opts)
     got = common.sha256(path)
     if got != want:
         raise common.Failed("%s: SHA-256 %s, expected %s (the published %s)" % (path, got, want, name))

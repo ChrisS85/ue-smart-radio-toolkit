@@ -20,7 +20,7 @@ branches `standalone-base/ue-smart-radio`, `standalone-base/ue-smart-radio-sbbas
 |---|---|---|
 | Standalone Base release package | `StandaloneBase-0.7.0-baby.zip` | <http://49.12.198.91/sbstandalonebase/StandaloneBase-0.7.0-baby.zip> (the address in the author's release record) |
 | Standalone Radio release package | `StandaloneRadio-0.9.18.zip` | <http://49.12.198.91/sbstandalone/StandaloneRadio-0.9.18.zip> (the address in the author's release record) |
-| Community Firmware | 9.0.2 r17160 | <https://sourceforge.net/projects/lmsclients/files/squeezeos/baby_9.0.2_r17160.zip/download> |
+| Community Firmware | 9.0.2 r17160 | <https://gitlab.com/ralph_irving/lms-community-firmware-beta/-/raw/4d5873835ddfa7aa97fb3bfc081942d454ad759a/public/update/firmware/latest/baby_9.0.2_r17160.bin> |
 | Atheros AR6kSDK 2.2.1 build 83, the Wi-Fi host driver source (GPL-2.0) | as fetched by the Community Firmware's recipe | <http://ralph.irving.sdf.org/squeezeos/atheros-ar6ksdk.build_sw.83.tar.gz> |
 | The Community Firmware's recipes and patches for the Atheros driver and the kernel | commit `dc63ce3` | <https://github.com/ralph-irving/squeezeos> |
 | Linux kernel | 2.6.26.8-rt16, as built for Community Firmware 9.0.2 | <https://github.com/ralph-irving/squeezeos> |

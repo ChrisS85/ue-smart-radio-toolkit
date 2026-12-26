@@ -3,4 +3,6 @@
 release/*.exe
 release/*.zip
 release/*.bin
+release/versions.txt
+__pycache__/
 source/toolkit/target/

@@ -9,8 +9,8 @@ The apps package ships two programs of the radio's own firmware, patched as bina
 | `apps/firmware/usr/bin/jive_alsa` | A failed audio open no longer ends the program. The jump to the exit path after the "Playback open failed" log line goes instead to 25 added instructions: log, check that the parent process is still alive (exit as before if not), ask for 44,100 Hz when no audio is playing, wait 2 seconds and open again. The added code is appended to the file and loaded through the program header entry that was PT_NOTE. |
 
 Neither program is compiled from source. Both start from the files in Community Firmware 9.0.2 r17160
-(`baby_9.0.2_r17160.bin`, inside the zip the Community Firmware project publishes at
-https://sourceforge.net/projects/lmsclients/files/squeezeos/baby_9.0.2_r17160.zip/download).
+(`baby_9.0.2_r17160.bin`, published by the Community Firmware project at
+https://gitlab.com/ralph_irving/lms-community-firmware-beta/-/raw/4d5873835ddfa7aa97fb3bfc081942d454ad759a/public/update/firmware/latest/baby_9.0.2_r17160.bin).
 
 ## busybox and the GPL
 
@@ -30,10 +30,9 @@ assembles it and writes it over the stock function.
 
     python source/build/build_patches.py --work <empty folder> --zig <path to zig> [--local <folder>]
 
-The script takes the image from `--firmware <file>` (the `.bin`, or the published zip), else from
-`release/baby_9.0.2_r17160.bin` when you have put it there, else out of the published zip
-`baby_9.0.2_r17160.zip` (SHA-256 `8fbe5c8cbec90ca97ec8fa8ee254ecdcfc2e1b6d6cd4319eacae10d841f82382`, 16,029,126 bytes),
-which it finds by name in a `--local` folder or downloads from the address above (`deps_patches.json`). It checks the
+The script takes the image from `--firmware <file>` (the `.bin`, or a zip that holds it), else from
+`release/baby_9.0.2_r17160.bin` when you have put it there, else finds it by name in a `--local` folder or downloads it
+from the address above (`deps_patches.json`; 16,028,211 bytes). It checks the
 image's SHA-256 (`c091f0e4e9f76d060f5ec488903cec69a19439c55cae5e77c3274800a50b98b4`), takes
 `root.cramfs` out of it (the image is a zip), reads `/bin/busybox` and `/usr/bin/jive_alsa` out of the cramfs with
 its own reader, and checks them:

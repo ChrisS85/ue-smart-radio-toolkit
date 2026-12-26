@@ -13,8 +13,8 @@ already have). With `--cache <that folder>` each script then builds without the 
 `--local` folder (`HELPERS.md`).
 
 Every program in the released files can be rebuilt from this repository and public sources. The released files (the
-Toolkit and the three package zips) are attached to the GitHub Release v1.1.1,
-https://github.com/HieronymusFox/ue-smart-radio-toolkit/releases/tag/v1.1.1; to check or compare, download them into
+Toolkit and the three package zips) are attached to the GitHub Release v1.1.2,
+https://github.com/HieronymusFox/ue-smart-radio-toolkit/releases/tag/v1.1.2; to check or compare, download them into
 `release\`. Each script below
 downloads the public sources it needs (or takes them from a folder you give), checks each against its pinned SHA-256
 or git commit, builds, and compares the result with the released file. `expected.sha256` lists the released files'
@@ -38,8 +38,8 @@ command.
 Three programs in Standalone Radio Apps are Standalone Base's own, shipped unchanged: `sb-storage-helper`,
 `sb-storage-updater` and `sbubifs-authorized.ko`. They are byte for byte the files in the author's
 `StandaloneBase-0.7.0-baby.zip`, published at http://49.12.198.91/sbstandalonebase/StandaloneBase-0.7.0-baby.zip. The
-firmware image `baby_9.0.2_r17160.bin` is Community Firmware 9.0.2 as its project published it, inside
-https://sourceforge.net/projects/lmsclients/files/squeezeos/baby_9.0.2_r17160.zip/download.
+firmware image `baby_9.0.2_r17160.bin` is Community Firmware 9.0.2 r17160 as its project published it:
+https://gitlab.com/ralph_irving/lms-community-firmware-beta/-/raw/4d5873835ddfa7aa97fb3bfc081942d454ad759a/public/update/firmware/latest/baby_9.0.2_r17160.bin
 
 Some programs carry the relative paths of the library files they were compiled from, so the scripts place those
 libraries in fixed folders inside the work folder; a different layout gives a working program with different bytes.
