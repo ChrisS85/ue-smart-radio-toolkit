@@ -2462,7 +2462,9 @@ function subsonicPlayExternal(self, track, startAt)
 	jump to the next track at any moment. The stream URL names its song, so the
 	length is asked for and filled in once the request answers.
 	--]]
-	if (tonumber(track.duration) or 0) <= 0 then
+	-- either gap is worth one request: a controller may send a length but no picture
+	-- (Tempus sends no upnp:albumArtURI at all), or the other way round
+	if (tonumber(track.duration) or 0) <= 0 or not track.artworkUrl then
 		local id = string.match(track.url, "[?&]id=([^&]+)")
 		if id then
 			id = (string.gsub(id, "%%(%x%x)", function(hexByte)
@@ -2477,7 +2479,29 @@ function subsonicPlayExternal(self, track, startAt)
 				if self.station and self.station.id == _stationId(track) then
 					self.station.duration_ms = (tonumber(track.duration) or 0) * 1000
 				end
-				log:warn("Subsonic: length of the handed-over track is ", tostring(track.duration), " s")
+				--[[ The picture, which a controller may not name at all: Tempus sends
+				no upnp:albumArtURI, so the cover had to come from somewhere. The song
+				the server just answered carries its cover art id, which becomes the
+				same getCoverArt URL a browsed track uses. The station is updated and
+				the now-playing client told, so the picture appears without waiting for
+				the next position update.
+				--]]
+				if song.coverArt and not track.artworkUrl then
+					local art = _coverArtUrl(settings, { coverArt = song.coverArt,
+						_account = Accounts.accountOf(track) })
+					if art then
+						track.artworkUrl = art
+						if self.station and self.station.id == _stationId(track) then
+							self.station.favicon = art
+							local radio = _radio()
+							pcall(function()
+								radio.baseNowPlaying:updateTrackArtwork(art, self.station, nil, nil)
+							end)
+						end
+					end
+				end
+				log:warn("Subsonic: length of the handed-over track is ", tostring(track.duration),
+					" s, cover art ", tostring(track.artworkUrl and "found" or "none"))
 			end, true, Accounts.accountOf(track))
 		end
 	end
