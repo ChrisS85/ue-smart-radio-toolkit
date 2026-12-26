@@ -1,6 +1,6 @@
 Standalone Radio Apps 1.0.14 for 9.0.2 r17160: Base 0.1.37, Radio 0.1.32, SiriusXM 0.1.71, iHeartRadio 0.1.18, Pandora 0.1.22, LiveOne 0.1.29, AirPlay 0.1.46, SoundCloud 0.1.2, Bandcamp 0.1.2
 firmware 9.0.2 r17160
-installer 4bf4b68e012152fff0b5a5989764cfb1
+installer 5852681e7b1868c4f8c6249581c9e038
 file /etc/squeezeplay/config 91356949fe90b05205bdbf50ba99e1e9 -
 file /etc/standalonebase/config.json 7b7a67644ebbdb9b3fdb074df4dee169 -
 file /etc/standalonebase/sb-storage-helper 845db99e058543b2854062ca4b242b11 -
@@ -156,6 +156,11 @@ file /mnt/sbdata/applets/StandaloneRadio/UserStations.lua e1228fd61db23c6502ce3a
 file /mnt/sbdata/applets/StandaloneRadio/images/radio.png 73474cb73a0b1f06af5fc202e77221fe -
 file /mnt/sbdata/applets/StandaloneRadio/ondemand_icon.png e2b9e90f1da26b456c87f49022a66041 -
 file /mnt/sbdata/applets/StandaloneRadio/strings.txt 8af59f3721bdf529e7556bca2d524a12 -
+file /mnt/sbdata/applets/UpnpRenderer/Ssdp.lua cebaf17561e01edc8ba62c6a49c5cee0 -
+file /mnt/sbdata/applets/UpnpRenderer/UpnpPlayback.lua ebf1bab96d8a3a6a1d15433847179835 -
+file /mnt/sbdata/applets/UpnpRenderer/UpnpRendererApplet.lua 904a8571f1b335c5a3dc21c4ae43a319 -
+file /mnt/sbdata/applets/UpnpRenderer/UpnpRendererMeta.lua e14de43753a60a83632c564d79e6b994 -
+file /mnt/sbdata/applets/UpnpRenderer/strings.txt 76c2c1313dc7c978ae23898b66edb3fc -
 file /mnt/sbdata/firmware/9.0.2_r17160/.binds 31606aa55985e573b32b6eadfb0941ea -
 file /mnt/sbdata/firmware/9.0.2_r17160/.firmware e2c09ceb86d3da039a2f7badacf65a6b -
 file /mnt/sbdata/firmware/9.0.2_r17160/bin/busybox ddf4a75c86431396eaeb9d894ae41d73 7d66aef8b2a30b2ec96fa66c2acdf9fb

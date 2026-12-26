@@ -180,6 +180,11 @@ standaloneradioapps-1.0.14	payload/mnt/sbdata/applets/StandaloneRadio/UserStatio
 standaloneradioapps-1.0.14	payload/mnt/sbdata/applets/StandaloneRadio/images/radio.png	f32532ac0fc829a358318cc936fdb82d114480d0640a44bc71ffa8c419ae821e	upstream	standalone-radio-0.9.18	0.9.18	http://49.12.198.91/sbstandalone/StandaloneRadio-0.9.18.zip	images/radio.png	-
 standaloneradioapps-1.0.14	payload/mnt/sbdata/applets/StandaloneRadio/ondemand_icon.png	489080397db475c632eac549388b24143c35598c019328ea8d0337e6a1c2b1e8	ours	-	-	-	-	-
 standaloneradioapps-1.0.14	payload/mnt/sbdata/applets/StandaloneRadio/strings.txt	97791c763233c61e8aa376f2be2d49ef619c90cd8315533711c8ffe682ac715e	upstream-changed	standalone-radio-0.9.18	0.9.18	http://49.12.198.91/sbstandalone/StandaloneRadio-0.9.18.zip	strings.txt	changes/standalone-radio-0.9.18/strings.txt.diff
+standaloneradioapps-1.0.14	payload/mnt/sbdata/applets/UpnpRenderer/Ssdp.lua	58952da8a269f70174fb44e15b29484cbc1b9f2835ac266f3dffc1603d84e8d2	ours	-	-	-	-	-
+standaloneradioapps-1.0.14	payload/mnt/sbdata/applets/UpnpRenderer/UpnpPlayback.lua	12d2825a7f5879cc69547aab931063067bdc6a3b91d19028c5f17f606992b8b1	ours	-	-	-	-	-
+standaloneradioapps-1.0.14	payload/mnt/sbdata/applets/UpnpRenderer/UpnpRendererApplet.lua	65de1d2f662dd4855570b55d77dd8cb2e65b8c9379e02f3c17d77fcbbc725684	ours	-	-	-	-	-
+standaloneradioapps-1.0.14	payload/mnt/sbdata/applets/UpnpRenderer/UpnpRendererMeta.lua	2aac25540d99c51cb80da157bdcea4cccf5756ec2f2fdaef83f739e843a619c8	ours	-	-	-	-	-
+standaloneradioapps-1.0.14	payload/mnt/sbdata/applets/UpnpRenderer/strings.txt	69b47c81917cb60242c47b265d27088e4a1a4c7a18a3f8a4507d8680174223cc	ours	-	-	-	-	-
 standaloneradioapps-1.0.14	payload/mnt/sbdata/firmware/9.0.2_r17160/.binds	d83ec65d9093098e4845c9baf12fedbe491b0edc3f72fe64e8717fb563e6298d	generated	-	-	-	-	made by the package build
 standaloneradioapps-1.0.14	payload/mnt/sbdata/firmware/9.0.2_r17160/.firmware	53217d5f4b4a72b6ce34042f41fe1f958e98a1404da0829c4c87d8286ab9c2f5	generated	-	-	-	-	made by the package build
 standaloneradioapps-1.0.14	payload/mnt/sbdata/firmware/9.0.2_r17160/bin/busybox	25a8a4c1cdda93426e9ff83723b2cabf752528776a35288383e3abf2fa9f3ba1	built	-	-	-	-	source/build/build_patches.py (output apps/firmware/bin/busybox)
