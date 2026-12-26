@@ -34,6 +34,18 @@ local function token(password)
 	return tostring(value), salt
 end
 
+-- A short, stable fingerprint of a string. Used for station ids: sbbase keeps a
+-- station id in 192 bytes, and a stream URL (which also carries credentials) is
+-- far too long and too revealing for that.
+function M.fingerprint(value)
+	local digest = md5.new()
+	digest:update(tostring(value or ""))
+	local value2 = digest:digest()
+	if type(value2) == "string" and #value2 == 16 then value2 = hex(value2) end
+	return string.sub(tostring(value2), 1, 12)
+end
+
+
 function M.accountOf(item)
 	return item and item._account or "A"
 end

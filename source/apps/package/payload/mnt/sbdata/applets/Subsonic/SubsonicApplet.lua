@@ -117,7 +117,15 @@ end
 -- The id our stations carry, so the player's current station can be recognised
 -- as ours.
 local function _stationId(song)
-	return "subsonic:" .. tostring(Accounts.accountOf(song)) .. ":" .. tostring(song.id)
+	--[[ A station id is capped at 192 bytes by sbbase, and a handed-over track's id
+	is its whole stream URL (with credentials in it). Such an id is both too long --
+	every now-playing update was answered 400 invalid_station, which leaves the Now
+	Playing screen empty -- and too revealing, so a stream is identified by a
+	fingerprint of its URL. The id only has to be stable while the track plays.
+	--]]
+	local key = song.id
+	if song.url then key = "stream:" .. Accounts.fingerprint(song.url) end
+	return "subsonic:" .. tostring(Accounts.accountOf(song)) .. ":" .. tostring(key)
 end
 
 
@@ -1113,7 +1121,6 @@ function _watchStation(self, player, station, song, generation)
 		self.stationTimer = nil
 	end
 	local seen, over = false, false
-	local duration = tonumber(song.duration) or 0
 	local timer
 	timer = Timer(1000, function()
 		if self.stationTimer ~= timer or self.queueGeneration ~= generation then
@@ -1128,6 +1135,9 @@ function _watchStation(self, player, station, song, generation)
 			if self.stationTimer == timer then self.stationTimer = nil end
 			return
 		end
+		-- read every tick: a length learned after the handoff (the renderer's
+		-- tracks carry none in their metadata) has to take effect
+		local duration = tonumber(song.duration) or 0
 		local position = (tonumber(cur.position_ms) or 0) / 1000
 		local nearEnd = (duration > 0 and position >= duration - 8) or
 			(duration <= 0 and player.episodeEOF == true)
@@ -2413,6 +2423,30 @@ function subsonicPlayExternal(self, track, startAt)
 	-- Pushed by the UPnP renderer: mark it so the Now Playing screen knows the
 	-- position and transport flags come from a controller, not from a browse.
 	track.upnp = true
+	--[[ A controller's metadata usually has no length (res@duration is absent and
+	the protocol info says "*"), and a controller that cannot tell the length may
+	jump to the next track at any moment. The stream URL names its song, so the
+	length is asked for and filled in once the request answers.
+	--]]
+	if (tonumber(track.duration) or 0) <= 0 then
+		local id = string.match(track.url, "[?&]id=([^&]+)")
+		if id then
+			id = (string.gsub(id, "%%(%x%x)", function(hexByte)
+				return string.char(tonumber(hexByte, 16))
+			end))
+			local settings = self:getSettings()
+			self:_request("getSong", { id = id }, function(response)
+				local song = response and response.song
+				if type(song) ~= "table" then return end
+				if self.stationSong ~= track and self.currentSong ~= track then return end
+				track.duration = tonumber(song.duration) or track.duration
+				if self.station and self.station.id == _stationId(track) then
+					self.station.duration_ms = (tonumber(track.duration) or 0) * 1000
+				end
+				log:warn("Subsonic: length of the handed-over track is ", tostring(track.duration), " s")
+			end, true, Accounts.accountOf(track))
+		end
+	end
 	if not track.suffix then
 		local _, _, path = _parseHttpUrl(track.url)
 		local suffix = string.match(string.match(path, "^[^?#]*") or "", "%.(%w+)$")
