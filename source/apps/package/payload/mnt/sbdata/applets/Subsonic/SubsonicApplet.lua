@@ -158,8 +158,15 @@ local STANDALONE_NATIVE = {
 
 local function _stationCodec(song, transcode)
 	if transcode then return "mp3" end
-	local mime = string.lower(string.match(song.contentType or "", "^([^;]+)") or "")
-	return CODEC_BY_MIME[mime] or CODEC_BY_SUFFIX[string.lower(song.suffix or "")] or "mp3"
+	-- a browsed song carries contentType and suffix; a track handed over by the
+	-- UPnP renderer carries mime and only a URL
+	local mime = string.lower(string.match(song.contentType or song.mime or "", "^([^;]+)") or "")
+	if CODEC_BY_MIME[mime] then return CODEC_BY_MIME[mime] end
+	local suffix = string.lower(song.suffix or "")
+	if suffix == "" and song.url then
+		suffix = string.lower(string.match(string.match(song.url, "^[^?#]*") or "", "%.(%w+)$") or "")
+	end
+	return CODEC_BY_SUFFIX[suffix] or "mp3"
 end
 
 
@@ -727,22 +734,11 @@ function _syncNowPlayingItem(self)
 	if self.lastPowerState == "on" and power == "off" then self:_enterStandby() end
 	self.lastPowerState = power
 
-	local playing = self:subsonicIsPlaying() or self:_resumePreferred()
-	if playing and not self.nowPlayingItemShown then
-		jiveMain:addItem({
-			id = "subsonicNowPlaying",
-			iconStyle = "hm_appletNowPlaying",
-			node = "home",
-			text = self:string("SUBSONIC_NOW_PLAYING"),
-			sound = "WINDOWSHOW",
-			weight = 1,
-			callback = function()
-				if self:subsonicIsPlaying() then self:nowPlaying() else self:subsonicResume() end
-			end,
-		})
-		self.nowPlayingItemShown = true
-	elseif not playing and self.nowPlayingItemShown then
-		jiveMain:removeItemById("subsonicNowPlaying")
+	-- No Home entry of its own any more: the stock Now Playing screen is what this
+	-- applet opened anyway, and the radio already offers it. An entry added by an
+	-- older build is taken off once.
+	if self.nowPlayingItemShown then
+		pcall(function() jiveMain:removeItemById("subsonicNowPlaying") end)
 		self.nowPlayingItemShown = false
 	end
 end
@@ -1082,7 +1078,9 @@ _playQueue = function(self, songs, index, startAt)
 			artist = song.artist,
 			album = song.album,
 		},
-		favicon = external and song.coverArt or _coverArtUrl(settings, song),
+		-- the renderer sends the controller's artwork URL in artworkUrl; a browsed
+		-- song has only a coverArt id, which becomes a getCoverArt URL
+		favicon = external and (song.artworkUrl or song.coverArt) or _coverArtUrl(settings, song),
 	}
 	self.station = station
 	self.stationSong = song
