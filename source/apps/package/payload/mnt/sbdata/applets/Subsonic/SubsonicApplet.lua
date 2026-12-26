@@ -2078,14 +2078,16 @@ local function _favoriteContext(self, slot, entry, index, parentWindow)
 	local function onOff(value)
 		return _text(self, value and "SUBSONIC_ON" or "SUBSONIC_OFF")
 	end
-	menu:addItem({ text = self:string("SUBSONIC_SHUFFLE") .. ": " .. onOff(entry.preset.shuffle), weight = 3,
+	-- jive's string() returns a string object, not a Lua string: concatenating it
+	-- raises "attempt to concatenate a table value". _text() gives the text back.
+	menu:addItem({ text = _text(self, "SUBSONIC_SHUFFLE") .. ": " .. onOff(entry.preset.shuffle), weight = 3,
 		callback = function()
 			entry.preset.shuffle = not entry.preset.shuffle
 			self:storeSettings()
 			window:hide()
 			return _favoriteContext(self, slot, entry, index, parentWindow)
 		end })
-	menu:addItem({ text = self:string("SUBSONIC_REPEAT") .. ": " .. onOff(entry.preset["repeat"]), weight = 4,
+	menu:addItem({ text = _text(self, "SUBSONIC_REPEAT") .. ": " .. onOff(entry.preset["repeat"]), weight = 4,
 		callback = function()
 			entry.preset["repeat"] = not entry.preset["repeat"]
 			self:storeSettings()
