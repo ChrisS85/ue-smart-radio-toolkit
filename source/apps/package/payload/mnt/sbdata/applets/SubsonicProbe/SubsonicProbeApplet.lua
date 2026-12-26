@@ -201,6 +201,19 @@ function _play(self, song)
 		self:_popup("no song")
 		return
 	end
+	-- when the real applet is installed, go through its own queue, so this probe
+	-- also exercises the ported playback path
+	if appletManager:hasService("subsonicPlaySong") then
+		local ok, result = pcall(function()
+			return appletManager:callService("subsonicPlaySong", song)
+		end)
+		log:warn("SubsonicProbe: subsonicPlaySong ok=", tostring(ok), " result=", tostring(result))
+		if ok and result then
+			self:_popup("queued " .. tostring(song.title or "?"))
+			return
+		end
+	end
+
 	local radio = _radio()
 	if not radio or type(radio._playStation) ~= "function" then
 		self:_popup("StandaloneRadio not available")
@@ -248,6 +261,78 @@ function _play(self, song)
 		" artist=", tostring(song.artist), " title=", tostring(song.title))
 	radio:_playStation(station)
 	self:_popup("playing " .. tostring(song.title or "?") .. " (" .. codec .. ")")
+end
+
+
+-- A hands-off end-to-end run of the ported path, driven by the marker file the
+-- meta looks for (the pattern StandaloneRadio and Pandora use for their own
+-- tests): play, next, pause, resume, stop, reporting what the player says.
+function _snapshot(self, label)
+	local player
+	local ok, radio = pcall(function() return appletManager:getAppletInstance("StandaloneRadio") end)
+	if not ok or not radio then
+		local loadedOk, loaded = pcall(function() return appletManager:loadApplet("StandaloneRadio") end)
+		radio = loadedOk and loaded or nil
+	end
+	player = type(radio) == "table" and radio.streamPlayer or nil
+	local cur = type(player) == "table" and player.desiredStation or nil
+	local okPlaying, playing = pcall(function() return appletManager:callService("subsonicIsPlaying") end)
+	log:warn("SubsonicProbe TEST ", label,
+		" ours=", tostring(okPlaying and playing),
+		" station=", tostring(type(cur) == "table" and cur.id or "none"),
+		" active=", tostring(type(player) == "table" and player.playbackActive),
+		" paused=", tostring(type(player) == "table" and player.paused),
+		" pos=", tostring(type(cur) == "table" and cur.position_ms))
+end
+
+
+-- Two songs in one queue, so the queue and its advance are what is tested
+function playList(self)
+	self:_api("getRandomSongs", "size=2", function(response, err)
+		if not response then
+			self:_popup("Subsonic: " .. tostring(err))
+			return
+		end
+		local list = response.randomSongs and response.randomSongs.song
+		if type(list) ~= "table" then
+			self:_popup("no songs")
+			return
+		end
+		local songs = {}
+		if list[1] then
+			for i, entry in ipairs(list) do songs[i] = entry end
+		else
+			songs[1] = list
+		end
+		local ok, result = pcall(function()
+			return appletManager:callService("subsonicPlaySong", songs, 1)
+		end)
+		log:warn("SubsonicProbe TEST playList ok=", tostring(ok), " result=", tostring(result),
+			" songs=", tostring(#songs))
+	end)
+end
+
+
+function runSelfTest(self)
+	local function later(ms, fn)
+		local timer = Timer(ms, fn, true)
+		timer:start()
+	end
+	local function control(action, value)
+		local ok, result = pcall(function()
+			return appletManager:callService("subsonicControl", action, value)
+		end)
+		log:warn("SubsonicProbe TEST control ", action, " ok=", tostring(ok), " result=", tostring(result))
+	end
+	self:_snapshot("start")
+	later(3000, function() self:playList() end)
+	later(16000, function() self:_snapshot("after play") end)
+	later(18000, function() control("next") end)
+	later(30000, function() self:_snapshot("after next") end)
+	later(32000, function() control("pause") end)
+	later(36000, function() self:_snapshot("paused"); control("resume") end)
+	later(46000, function() self:_snapshot("resumed"); control("stop") end)
+	later(50000, function() self:_snapshot("stopped") end)
 end
 
 

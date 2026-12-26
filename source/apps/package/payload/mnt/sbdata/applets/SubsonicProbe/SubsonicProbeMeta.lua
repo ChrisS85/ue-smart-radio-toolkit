@@ -55,9 +55,9 @@ function registerApplet(meta)
 	if lfs.attributes(AUTOTEST_MARKER, "mode") then
 		log:warn("SubsonicProbe: autotest marker found, playing one song in 8 s")
 		local applet = appletManager:loadApplet("SubsonicProbe")
-		local timer = Timer(8000, function()
-			local ok, err = pcall(function() applet:playRandom() end)
-			log:warn("SubsonicProbe: autotest play ok=", tostring(ok), " err=", tostring(err))
+		local timer = Timer(6000, function()
+			local ok, err = pcall(function() applet:runSelfTest() end)
+			log:warn("SubsonicProbe: autotest ok=", tostring(ok), " err=", tostring(err))
 		end, true)
 		timer:start()
 	end
