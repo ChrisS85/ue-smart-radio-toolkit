@@ -324,29 +324,50 @@ function _request(self, method, params, callback, silent, account)
 	timer:start()
 
 	local url = "http://" .. host .. ":" .. port .. _apiPath(settings, method, params, account)
-	local req = RequestHttp(function(body, err)
-		if err then
-			log:warn("Subsonic request failed: ", tostring(err), " (", host, ":", port, ")")
-			-- never keep a socket that just failed
+	-- One retry on a fresh socket: Subsonic servers close idle keep-alive
+	-- connections, and a request sent on one of those fails with "closed" while
+	-- the server is perfectly reachable. Without the retry the user sees a
+	-- failure in the middle of browsing for no reason.
+	local function send(retried)
+		if done then return end
+		local req = RequestHttp(function(body, err)
+			if err then
+				log:warn("Subsonic request failed: ", tostring(err), " (", host, ":", port, ")",
+					retried and " after a retry" or "")
+				-- never keep a socket that just failed
+				_dropHttpSocket(self, "api")
+				if not retried then
+					send(true)
+					return
+				end
+				finish(nil, tostring(err))
+			elseif body then
+				local ok, response = pcall(json.decode, body)
+				if not ok or type(response) ~= "table" then
+					finish(nil, tostring(self:string("SUBSONIC_INVALID_RESPONSE")))
+					return
+				end
+				local root = response["subsonic-response"]
+				if not root or root.status ~= "ok" then
+					local error = root and root.error
+					finish(nil, error and (error.message or error.code) or tostring(self:string("SUBSONIC_API_UNKNOWN")))
+				else
+					finish(root)
+				end
+			end
+		end, "GET", url)
+		local uri = req:getURI()
+		local sent, problem = pcall(function() _httpSocket(self, "api", uri):fetch(req) end)
+		if not sent and not done then
 			_dropHttpSocket(self, "api")
-			finish(nil, tostring(err))
-		elseif body then
-			local ok, response = pcall(json.decode, body)
-			if not ok or type(response) ~= "table" then
-				finish(nil, tostring(self:string("SUBSONIC_INVALID_RESPONSE")))
+			if not retried then
+				send(true)
 				return
 			end
-			local root = response["subsonic-response"]
-			if not root or root.status ~= "ok" then
-				local error = root and root.error
-				finish(nil, error and (error.message or error.code) or tostring(self:string("SUBSONIC_API_UNKNOWN")))
-			else
-				finish(root)
-			end
+			finish(nil, tostring(problem))
 		end
-	end, "GET", url)
-	local uri = req:getURI()
-	_httpSocket(self, "api", uri):fetch(req)
+	end
+	send(false)
 end
 
 function _checkServerCapabilities(self)
@@ -1002,6 +1023,9 @@ _playQueue = function(self, songs, index, startAt)
 	if replacingQueue then
 		self.pendingFavorite = nil
 		self.activeFavorite = favorite
+		if favorite and favorite.preset then
+			self["repeat"] = favorite.preset["repeat"] and true or false
+		end
 		if savedShuffle then
 			-- The mode was applied to the copy above; record it so the status and
 			-- the order the player advances in agree.
@@ -1962,7 +1986,8 @@ function subsonicSetPreset(self, entry, presetKind, slot, account)
 	end
 	local origin = account or entry._account or Accounts.accountOf(item)
 	local preset = { kind = kind, id = item.id, name = item.name or item.title or entry.label or "?", _account = origin,
-		shuffle = self.shuffle and true or false }
+		shuffle = self.shuffle and true or false,
+		["repeat"] = self["repeat"] and true or false }
 	if kind == "song" then
 		preset.track = _copyPresetTrack(item)
 		preset.track._account = origin
@@ -1987,10 +2012,13 @@ local function _rememberFavoriteShuffle(self)
 	local favorite = self.activeFavorite
 	if not favorite or not favorite.preset then return end
 	local shuffle = self.shuffle and true or false
-	if favorite.preset.shuffle == shuffle then return end
+	local repeatMode = self["repeat"] and true or false
+	if favorite.preset.shuffle == shuffle and favorite.preset["repeat"] == repeatMode then return end
 	favorite.preset.shuffle = shuffle
+	favorite.preset["repeat"] = repeatMode
 	self:storeSettings()
-	log:warn("Subsonic shuffle saved for favorite slot ", tostring(favorite.slot), " shuffle=", tostring(shuffle))
+	log:warn("Subsonic modes saved for favorite slot ", tostring(favorite.slot),
+		" shuffle=", tostring(shuffle), " repeat=", tostring(repeatMode))
 end
 
 local function _playPresetQueue(self, preset, songs, index, generation)
@@ -2047,6 +2075,23 @@ local function _favoriteContext(self, slot, entry, index, parentWindow)
 		window:hide()
 		return _activatePreset(self, entry.preset, slot)
 	end })
+	local function onOff(value)
+		return _text(self, value and "SUBSONIC_ON" or "SUBSONIC_OFF")
+	end
+	menu:addItem({ text = self:string("SUBSONIC_SHUFFLE") .. ": " .. onOff(entry.preset.shuffle), weight = 3,
+		callback = function()
+			entry.preset.shuffle = not entry.preset.shuffle
+			self:storeSettings()
+			window:hide()
+			return _favoriteContext(self, slot, entry, index, parentWindow)
+		end })
+	menu:addItem({ text = self:string("SUBSONIC_REPEAT") .. ": " .. onOff(entry.preset["repeat"]), weight = 4,
+		callback = function()
+			entry.preset["repeat"] = not entry.preset["repeat"]
+			self:storeSettings()
+			window:hide()
+			return _favoriteContext(self, slot, entry, index, parentWindow)
+		end })
 	menu:addItem({ text = self:string("SUBSONIC_REMOVE_FROM_FAVORITE_LIST"), weight = 2, callback = function()
 		if not Accounts.removeFavorite(self:getSettings(), slot, index) then return EVENT_CONSUME end
 		self:storeSettings()
@@ -2424,6 +2469,7 @@ function showMenu(self)
 		{ _accountLabel(self, "B"), function() _showAccountMenu(self, "B") end },
 		{ "SUBSONIC_FAVORITE_LISTS", function() _showFavoriteLists(self) end },
 		{ "SUBSONIC_QUEUE", function() _showQueue(self) end },
+		{ "SUBSONIC_PLAY_OPTIONS", function() _showPlayOptions(self) end },
 		{ "SUBSONIC_NOW_PLAYING", function() self:nowPlaying() end },
 		{ "SUBSONIC_SETTINGS", function() self:settingsShow() end },
 	}

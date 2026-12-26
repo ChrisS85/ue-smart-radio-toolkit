@@ -93,6 +93,7 @@ local function copyPreset(preset)
 		name = preset.name,
 		_account = preset._account or "A",
 		shuffle = preset.shuffle,
+		["repeat"] = preset["repeat"],
 	}
 	if preset.track then
 		copy.track = copyTrack(preset.track)
