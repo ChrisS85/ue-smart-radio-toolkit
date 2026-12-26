@@ -39,6 +39,10 @@ end
 
 local StreamPlayer = {}
 StreamPlayer.__index = StreamPlayer
+-- A station may carry rangeStart (a byte offset) and positionOffsetMs (where in the file that
+-- byte is): the request then asks for bytes from there and the reported position starts there.
+-- Sources that resume a file mid-way (Audiobookshelf) check this flag before relying on it.
+StreamPlayer.SUPPORTS_RANGE = true
 local reconnectDelays = { 2000, 5000, 10000, 30000 }
 local WATCHDOG_INTERVAL = 5000
 local WATCHDOG_STALL_POLLS = 3
@@ -261,7 +265,10 @@ function StreamPlayer:_audioRecoveryTick()
         local position=tonumber(status.elapsed)
         if position and position>=0 then
             position=math.floor(position) -- native decode.status().elapsed is already milliseconds
-            self.desiredStation.position_ms=position
+            -- a ranged request starts the file at positionOffsetMs, and the decoder counts from the
+            -- byte it got: add the offset so the position means what the track says
+            position=position+(tonumber(self.desiredStation.positionOffsetMs) or 0)
+            self.desiredStation.position_ms=position
             if self.callbacks.onPosition and (not self.lastPosition or math.abs(position-self.lastPosition)>=5000) then
                 self.lastPosition=position;self.callbacks.onPosition(position,self.desiredStation,self.stationGeneration)
             end
@@ -875,7 +882,8 @@ end
 
 function StreamPlayer:_begin(station, reconnect)
     self.paused=false;self.episodeEOF=false;self.lastPosition=nil
-    if station.episode then station.position_ms=0 end
+    -- an episode that resumes mid-file starts at its offset, not at zero
+    if station.episode then station.position_ms=tonumber(station.positionOffsetMs) or 0 end
 	if self.hlsMetadata then self.hlsMetadata:stop() end
 	self:_cancelReconnect()
 	audioFirst()
@@ -973,7 +981,8 @@ function StreamPlayer:_begin(station, reconnect)
 				"Icy-MetaData: 1\r\n" ..
 				"Accept: " .. decoder.accept .. "\r\n" ..
 				(playStation.hls and ("X-SB-HLS-Codec: " .. (decoder.mode == "a" and "aac" or "mp3") .. "\r\n") or "") ..
-				"Cache-Control: no-cache\r\n\r\n"
+				(tonumber(playStation.rangeStart) and ("Range: bytes=" .. tostring(math.floor(playStation.rangeStart)) .. "-\r\n") or "") ..
+				"Cache-Control: no-cache\r\n\r\n"
 			-- Every station, a SiriusXM channel too, starts its output as usual: holding the first sound until decoded
 			-- audio is ready does not help, as this player does not decode ahead while output is held. The decoder's
 			-- priority (audioFirst) keeps the start clean; the held-start code in _audioRecoveryTick is unused.

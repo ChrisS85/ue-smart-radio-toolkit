@@ -1,7 +1,7 @@
 # StreamPlayer.lua.diff: the changes from standalone-radio-0.9.18 0.9.18, StreamPlayer.lua, to the published standaloneradioapps-1.0.14/payload/mnt/sbdata/applets/StandaloneRadio/StreamPlayer.lua
 --- a/StreamPlayer.lua
 +++ b/standaloneradioapps-1.0.14/payload/mnt/sbdata/applets/StandaloneRadio/StreamPlayer.lua
-@@ -17,20 +17,46 @@
+@@ -17,20 +17,50 @@
  local OpmlClient = require("applets.StandaloneRadio.OpmlClient")
  local HlsMetadata = require("applets.StandaloneRadio.HlsMetadata")
  local decode = require("squeezeplay.decode")
@@ -27,6 +27,10 @@
  
  local StreamPlayer = {}
  StreamPlayer.__index = StreamPlayer
++-- A station may carry rangeStart (a byte offset) and positionOffsetMs (where in the file that
++-- byte is): the request then asks for bytes from there and the reported position starts there.
++-- Sources that resume a file mid-way (Audiobookshelf) check this flag before relying on it.
++StreamPlayer.SUPPORTS_RANGE = true
  local reconnectDelays = { 2000, 5000, 10000, 30000 }
 -local WATCHDOG_INTERVAL = 30000
 -local WATCHDOG_STALL_POLLS = 2
@@ -51,7 +55,7 @@
  
  local CODEC_DECODERS = {
      ["aac_mp4"] = { mode="a", accept="audio/mp4,audio/x-m4a,*/*", sampleSize="5" },
-@@ -52,6 +78,19 @@
+@@ -52,6 +82,19 @@
  	local codec = string.lower(tostring(station and station.codec or "mp3"))
  	codec = string.gsub(codec, "^%s*(.-)%s*$", "%1")
  	return CODEC_DECODERS[codec] or CODEC_DECODERS["mp3"]
@@ -71,7 +75,7 @@
  end
  
  
-@@ -80,6 +119,8 @@
+@@ -80,6 +123,8 @@
  		audioUnderrunRecovered = false,
  		ownsPlayback = false,
  		httpsProxyStatus = options.httpsProxyStatus,
@@ -80,7 +84,7 @@
  	}, StreamPlayer)
  	player.resolver = Resolver.new({
  		log = options.log,
-@@ -110,6 +151,7 @@
+@@ -110,6 +155,7 @@
  
  function StreamPlayer:_resetAudioRecovery()
  	self.audioUnderrunRecovered = false
@@ -88,7 +92,19 @@
  end
  
  
-@@ -227,6 +269,24 @@
+@@ -219,7 +265,10 @@
+         local position=tonumber(status.elapsed)
+         if position and position>=0 then
+             position=math.floor(position) -- native decode.status().elapsed is already milliseconds
+-            self.desiredStation.position_ms=position
++            -- a ranged request starts the file at positionOffsetMs, and the decoder counts from the
++            -- byte it got: add the offset so the position means what the track says
++            position=position+(tonumber(self.desiredStation.positionOffsetMs) or 0)
++            self.desiredStation.position_ms=position
+             if self.callbacks.onPosition and (not self.lastPosition or math.abs(position-self.lastPosition)>=5000) then
+                 self.lastPosition=position;self.callbacks.onPosition(position,self.desiredStation,self.stationGeneration)
+             end
+@@ -227,6 +276,24 @@
      end
  
  	local playback = self.hookedPlayback
@@ -113,7 +129,7 @@
  	local audioUnderrun = status.audioState & DECODE_UNDERRUN ~= 0
  	local outputUnderrun = playback and playback.sentOutputUnderrunEvent
  	if not audioUnderrun and not outputUnderrun then
-@@ -234,21 +294,64 @@
+@@ -234,21 +301,64 @@
  	else
  		local threshold = tonumber(playback and playback.decodeThreshold) or 2048
  		local buffered = tonumber(status.decodeFull) or 0
@@ -184,7 +200,7 @@
  	local station = self.desiredStation
  	if not station or self.intentionalStop or self.paused or self.episodeEOF or self.pendingStation or self.reconnectTimer then
  		self:_resetWatchdog()
-@@ -317,7 +420,36 @@
+@@ -317,7 +427,36 @@
  end
  
  
@@ -221,7 +237,7 @@
  	if not self.desiredStation or not self.playbackActive or type(data) ~= "string" then
  		return
  	end
-@@ -512,12 +644,11 @@
+@@ -512,12 +651,11 @@
  
  				if status and status >= 200 and status < 300 then
  				self.log:info("StandaloneRadio: redirect probe final URL=", UrlTransport.redact(station.url))
@@ -238,7 +254,7 @@
  						end
  					end
  					self:_finishRedirectProbe(token, station, callback)
-@@ -581,197 +712,161 @@
+@@ -581,197 +719,161 @@
  	self.hlsMetadata:start(session,self.generation)
  end
  
@@ -585,18 +601,26 @@
  
  	self.hookedPlayback = playback
  	self.log:info("StandaloneRadio: ICY and disconnect hooks installed")
-@@ -783,6 +878,7 @@
-     if station.episode then station.position_ms=0 end
+@@ -780,9 +882,11 @@
+ 
+ function StreamPlayer:_begin(station, reconnect)
+     self.paused=false;self.episodeEOF=false;self.lastPosition=nil
+-    if station.episode then station.position_ms=0 end
++    -- an episode that resumes mid-file starts at its offset, not at zero
++    if station.episode then station.position_ms=tonumber(station.positionOffsetMs) or 0 end
  	if self.hlsMetadata then self.hlsMetadata:stop() end
  	self:_cancelReconnect()
 +	audioFirst()
  	self.ownsPlayback = true
  	self.generation = self.generation + 1
  	local generation = self.generation
-@@ -878,7 +974,11 @@
+@@ -877,8 +981,13 @@
+ 				"Icy-MetaData: 1\r\n" ..
  				"Accept: " .. decoder.accept .. "\r\n" ..
  				(playStation.hls and ("X-SB-HLS-Codec: " .. (decoder.mode == "a" and "aac" or "mp3") .. "\r\n") or "") ..
- 				"Cache-Control: no-cache\r\n\r\n"
+-				"Cache-Control: no-cache\r\n\r\n"
++				(tonumber(playStation.rangeStart) and ("Range: bytes=" .. tostring(math.floor(playStation.rangeStart)) .. "-\r\n") or "") ..
++				"Cache-Control: no-cache\r\n\r\n"
 +			-- Every station, a SiriusXM channel too, starts its output as usual: holding the first sound until decoded
 +			-- audio is ready does not help, as this player does not decode ahead while output is held. The decoder's
 +			-- priority (audioFirst) keeps the start clean; the held-start code in _audioRecoveryTick is unused.
@@ -605,7 +629,7 @@
  			playback.threshold = 0
  			playback.sentResume = false
  			playback.sentResumeDecoder = false
-@@ -924,6 +1024,7 @@
+@@ -924,6 +1033,7 @@
  	self.playbackActive = false
  	self:_resetWatchdog()
  	self:_resetAudioRecovery()
