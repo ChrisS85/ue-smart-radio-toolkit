@@ -2,17 +2,17 @@ Audiobookshelf
 ==============
 
 An Audiobookshelf client for a radio running Community Firmware plus Standalone
-Radio Apps (UE Smart Radio Toolkit). It browses the server, resumes the book that
-was heard last, and plays it through the firmware's own player and Now Playing
-screen.
+Radio Apps (UE Smart Radio Toolkit). It browses the server, opens the books heard
+recently at their saved position, and plays them through the firmware's own player
+and Now Playing screen.
 
 What it does
 ------------
 
 - **Continue listening** is the first entry of the applet menu: it lists the books
   in progress, newest first, with author, percent and position, and opens the one
-  picked at the track that contains its saved position. The preset key skips the
-  list and resumes the newest one directly.
+  picked at the track that contains its saved position. The preset key opens the
+  same list (newest first), so a press costs one screen and no guessing.
 - **Browse**: books A-Z, recently added, series (a series opens its books),
   authors (opens the author's books) and free-text search. Lists are ordered by
   the server where it honours the sort (`sort=media.metadata.title` for books,
@@ -40,18 +40,33 @@ host, port, API key, library id (empty = the first book library), the preset key
 that means "resume latest audiobook" (0 = none, 1–6), and whether the listening
 position is reported back.
 
-The preset key
---------------
+Preset keys
+-----------
 
-The radio's preset keys belong to Standalone Radio: it stores the station that is
-playing and plays it back. Slot N is claimed *for resume only while a book is in
-progress*: the applet answers `play_preset_N` first (a listener with a smaller
-priority magnitude than Standalone Radio's own) and asks for the latest book; with
-nothing to resume it declines and the stored station plays. Holding the key still
-assigns a station to that slot.
+Hold a preset key while an Audiobookshelf screen is up and the key is bound to what
+is on that screen:
 
-Which means: with a book in progress, that slot's radio station is shadowed. Set
-the slot to 0 in the settings to give it back.
+- the **highlighted row's target** when it has one — a book, a series, one author,
+  a book list, the recently played list;
+- otherwise the **screen itself** — the browse menu, the search screen.
+
+A short press then opens that binding. The settings screen lists the bindings; a
+press on one clears it. Nothing is bound until you hold a key, so a fresh install
+leaves the preset keys alone.
+
+Three applets answer these keys on this radio and Framework asks them in this
+order (by the magnitude of the listener priority):
+
+| who | priority | what it does |
+|---|---|---|
+| Audiobookshelf | 0.1 | opens a binding, only while one is set (a hold needs its screen) |
+| Subsonic | 0.5 | plays or stores one of its favourite lists |
+| Standalone Radio | 100 | plays or stores a radio station |
+
+So a bound key wins over a Subsonic favourite list and over the station in that
+slot, and everything else behaves as before. Versions of this applet before the
+bindings used a numeric setting, `resumePreset`; it is migrated to a binding for
+the recently played list on first start.
 
 Limits worth knowing
 --------------------

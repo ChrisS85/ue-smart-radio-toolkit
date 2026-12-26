@@ -352,7 +352,7 @@ local function _toast(self, text)
 end
 
 
-local function _showMenu(self, title, entries, activate)
+local function _showMenu(self, title, entries, activate, binding)
 	local window = Window("text_list", title)
 	local menu = SimpleMenu("menu")
 	menu:setComparator(SimpleMenu.itemComparatorWeightAlpha)
@@ -371,6 +371,11 @@ local function _showMenu(self, title, entries, activate)
 	end
 	window:addWidget(menu)
 	window._audiobookshelf = true
+	-- What a held preset key stores while this screen is up: the highlighted row's
+	-- own target when it carries one, otherwise the screen's.
+	window._absMenu = menu
+	window._absEntries = entries
+	window._absBinding = binding
 	if menu.setSelectedIndex and entries and #entries > 0 then
 		menu:setSelectedIndex(1)
 	end
@@ -874,7 +879,10 @@ local function _showItems(self, libraryId, sort, desc, page, title)
 			local meta = _itemMeta(item)
 			local label = meta.title
 			if meta.author ~= "" then label = label .. " — " .. meta.author end
-			entries[#entries + 1] = { label = label, item = item }
+			entries[#entries + 1] = {
+				label = label, item = item,
+				binding = { kind = "book", id = item.id, label = meta.title },
+			}
 		end
 		local total = tonumber(root.total) or #entries
 		if (page + 1) * PAGE_SIZE < total then
@@ -886,7 +894,8 @@ local function _showItems(self, libraryId, sort, desc, page, title)
 			else
 				self:_showItem(entry.item)
 			end
-		end)
+		end, { kind = "items", libraryId = libraryId, sort = sort, desc = desc,
+			label = title or _text(self, "ABS_BOOKS") })
 	end)
 end
 
@@ -920,7 +929,7 @@ function _showItem(self, item)
 				window:addWidget(Textarea("text", entry.details))
 				self:tieAndShowWindow(window)
 			end
-		end)
+		end, { kind = "book", id = item.id, label = meta.title })
 	end
 
 	self:_recentProgress(function() present() end)
@@ -930,11 +939,28 @@ end
 local function _showBooks(self, libraryId)
 	_showMenu(self, _text(self, "ABS_BOOKS"), {
 		-- "title" is silently ignored by the server; the fully qualified path sorts
-		{ label = _text(self, "ABS_BOOKS"), sort = "media.metadata.title", desc = false },
-		{ label = _text(self, "ABS_RECENT"), sort = "addedAt", desc = true },
+		{ label = _text(self, "ABS_BOOKS"), sort = "media.metadata.title", desc = false,
+			binding = { kind = "items", libraryId = libraryId, sort = "media.metadata.title",
+				desc = false, label = _text(self, "ABS_BOOKS") } },
+		{ label = _text(self, "ABS_RECENT"), sort = "addedAt", desc = true,
+			binding = { kind = "items", libraryId = libraryId, sort = "addedAt",
+				desc = true, label = _text(self, "ABS_RECENT") } },
 	}, function(entry)
 		_showItems(self, libraryId, entry.sort, entry.desc, 0, entry.label)
-	end)
+	end, { kind = "books", libraryId = libraryId, label = _text(self, "ABS_BOOKS") })
+end
+
+
+local function _seriesBooksMenu(self, libraryId, series)
+	local items = {}
+	for _, book in ipairs(series.books or {}) do
+		local meta = _itemMeta(book)
+		items[#items + 1] = { label = meta.title, item = book,
+			binding = { kind = "book", id = book.id, label = meta.title } }
+	end
+	_showMenu(self, series.name or "?", items, function(choice)
+		self:_showItem(choice.item)
+	end, { kind = "seriesBooks", libraryId = libraryId, id = series.id, label = series.name })
 end
 
 
@@ -943,17 +969,40 @@ local function _showSeries(self, libraryId)
 		if not root then self:_message("ABS_ERROR", err) return end
 		local entries = {}
 		for _, series in ipairs(root.results or {}) do
-			entries[#entries + 1] = { label = series.name or "?", series = series }
+			entries[#entries + 1] = { label = series.name or "?", series = series,
+				binding = { kind = "seriesBooks", libraryId = libraryId, id = series.id, label = series.name } }
 		end
 		_showMenu(self, _text(self, "ABS_SERIES"), entries, function(entry)
-			local items = {}
-			for _, book in ipairs(entry.series.books or {}) do
-				items[#items + 1] = { label = _itemMeta(book).title, item = book }
+			_seriesBooksMenu(self, libraryId, entry.series)
+		end, { kind = "series", libraryId = libraryId, label = _text(self, "ABS_SERIES") })
+	end)
+end
+
+
+--[[ An author's books
+
+Neither the item query's author filter nor a search by author name gives them on
+this server (the search answers with the author entry and no books), but
+/api/authors/<id>?include=items carries the library items.
+--]]
+local function _showAuthorBooks(self, authorId, name)
+	self:_request("GET", "/api/authors/" .. authorId .. "?include=items", nil, function(author, err)
+		if not author then self:_message("ABS_ERROR", err) return end
+		local items, seen = {}, {}
+		for _, item in ipairs(author.libraryItems or {}) do
+			if item.id and not seen[item.id] then
+				seen[item.id] = true
+				local meta = _itemMeta(item)
+				local label = meta.title
+				if meta.series ~= "" then label = label .. " — " .. meta.series end
+				items[#items + 1] = { label = label, item = item, sortKey = string.lower(meta.title),
+					binding = { kind = "book", id = item.id, label = meta.title } }
 			end
-			_showMenu(self, entry.series.name or "?", items, function(choice)
-				self:_showItem(choice.item)
-			end)
-		end)
+		end
+		table.sort(items, function(a, b) return a.sortKey < b.sortKey end)
+		_showMenu(self, name or author.name or "?", items, function(choice)
+			self:_showItem(choice.item)
+		end, { kind = "authorBooks", id = authorId, label = name or author.name })
 	end)
 end
 
@@ -965,33 +1014,12 @@ local function _showAuthors(self, libraryId)
 		for _, author in ipairs(root.authors or {}) do
 			local label = author.name or "?"
 			if tonumber(author.numBooks) then label = label .. " (" .. tostring(author.numBooks) .. ")" end
-			entries[#entries + 1] = { label = label, author = author }
+			entries[#entries + 1] = { label = label, author = author,
+				binding = { kind = "authorBooks", id = author.id, label = author.name } }
 		end
 		_showMenu(self, _text(self, "ABS_AUTHORS"), entries, function(entry)
-			--[[ An author's books
-
-			Neither the item query's author filter nor a search by author name gives
-			them on this server (the search answers with the author entry and no
-			books), but /api/authors/<id>?include=items carries the library items.
-			--]]
-			self:_request("GET", "/api/authors/" .. entry.author.id .. "?include=items", nil, function(author, err2)
-				if not author then self:_message("ABS_ERROR", err2) return end
-				local items, seen = {}, {}
-				for _, item in ipairs(author.libraryItems or {}) do
-					if item.id and not seen[item.id] then
-						seen[item.id] = true
-						local meta = _itemMeta(item)
-						local label = meta.title
-						if meta.series ~= "" then label = label .. " — " .. meta.series end
-						items[#items + 1] = { label = label, item = item, sortKey = string.lower(meta.title) }
-					end
-				end
-				table.sort(items, function(a, b) return a.sortKey < b.sortKey end)
-				_showMenu(self, entry.author.name or "?", items, function(choice)
-					self:_showItem(choice.item)
-				end)
-			end)
-		end)
+			_showAuthorBooks(self, entry.author.id, entry.author.name)
+		end, { kind = "authors", libraryId = libraryId, label = _text(self, "ABS_AUTHORS") })
 	end)
 end
 
@@ -1012,13 +1040,14 @@ local function _showSearch(self, libraryId)
 					entries[#entries + 1] = {
 						label = meta.title .. (meta.author ~= "" and (" — " .. meta.author) or ""),
 						item = item, sortKey = string.lower(meta.title),
+						binding = { kind = "book", id = item.id, label = meta.title },
 					}
 				end
 			end
 			table.sort(entries, function(a, b) return a.sortKey < b.sortKey end)
 			_showMenu(self, query, entries, function(choice)
 				self:_showItem(choice.item)
-			end)
+			end, { kind = "search", libraryId = libraryId, label = _text(self, "ABS_SEARCH") })
 		end)
 		return true
 	end))
@@ -1044,12 +1073,99 @@ function _showContinue(self)
 					" · " .. tostring(percent) .. "% · " .. _clock(item.progress.currentTime),
 				item = item.item,
 				progress = item.progress,
+				binding = { kind = "book", id = item.item.id, label = meta.title },
 			}
 		end
 		_showMenu(self, _text(self, "ABS_RESUME"), entries, function(choice)
 			_playItem(self, choice.item, tonumber(choice.progress.currentTime) or 0)
-		end)
+		end, { kind = "recent", label = _text(self, "ABS_RESUME") })
 	end)
+end
+
+
+local function _showBrowse(self)
+	_libraryId(self, function(libraryId, err)
+		if not libraryId then self:_message("ABS_ERROR", err) return end
+		local books = _text(self, "ABS_BOOKS")
+		local series = _text(self, "ABS_SERIES")
+		local authors = _text(self, "ABS_AUTHORS")
+		local search = _text(self, "ABS_SEARCH")
+		_showMenu(self, _text(self, "ABS_BROWSE"), {
+			{ label = books, run = function() _showBooks(self, libraryId) end,
+				binding = { kind = "books", libraryId = libraryId, label = books } },
+			{ label = series, run = function() _showSeries(self, libraryId) end,
+				binding = { kind = "series", libraryId = libraryId, label = series } },
+			{ label = authors, run = function() _showAuthors(self, libraryId) end,
+				binding = { kind = "authors", libraryId = libraryId, label = authors } },
+			{ label = search, run = function() _showSearch(self, libraryId) end,
+				binding = { kind = "search", libraryId = libraryId, label = search } },
+		}, function(choice) choice.run() end, { kind = "browse", label = _text(self, "ABS_BROWSE") })
+	end)
+end
+
+
+-- The screen that a held preset key would bind: the topmost Audiobookshelf one.
+local function _bindableWindow()
+	for _, window in ipairs(Framework.windowStack or {}) do
+		if window._audiobookshelf then return window end
+	end
+end
+
+
+-- What that screen means: the highlighted row's own target if it has one, else the
+-- screen itself.
+local function _bindingForWindow(window)
+	if not window then return nil end
+	local menu, entries = window._absMenu, window._absEntries
+	if menu and entries and menu.getSelectedIndex then
+		local index = menu:getSelectedIndex()
+		local entry = index and entries[index]
+		if entry and entry.binding then return entry.binding end
+	end
+	return window._absBinding
+end
+
+
+function _applyBinding(self, binding)
+	local kind = binding and binding.kind
+	if kind == "recent" then
+		_showContinue(self)
+	elseif kind == "root" then
+		showMenu(self)
+	elseif kind == "browse" then
+		_showBrowse(self)
+	elseif kind == "books" then
+		_showBooks(self, binding.libraryId)
+	elseif kind == "items" then
+		_showItems(self, binding.libraryId, binding.sort, binding.desc, 0, binding.label)
+	elseif kind == "series" then
+		_showSeries(self, binding.libraryId)
+	elseif kind == "seriesBooks" then
+		self:_request("GET", "/api/libraries/" .. binding.libraryId .. "/series?limit=200&sort=" .. _urlEncode("name"), nil,
+			function(root, err)
+				if not root then self:_message("ABS_ERROR", err) return end
+				for _, series in ipairs(root.results or {}) do
+					if series.id == binding.id then
+						_seriesBooksMenu(self, binding.libraryId, series)
+						return
+					end
+				end
+				_toast(self, _text(self, "ABS_EMPTY"))
+			end)
+	elseif kind == "authors" then
+		_showAuthors(self, binding.libraryId)
+	elseif kind == "authorBooks" then
+		_showAuthorBooks(self, binding.id, binding.label)
+	elseif kind == "search" then
+		_showSearch(self, binding.libraryId)
+	elseif kind == "book" then
+		self:_request("GET", "/api/items/" .. tostring(binding.id), nil, function(item, err)
+			if not item then self:_message("ABS_FAILED", err or "?") return end
+			self:_showItem(item)
+		end)
+	else
+		_toast(self, _text(self, "ABS_KEY_EMPTY"))
+	end
 end
 
 
@@ -1065,8 +1181,8 @@ function showMenu(self)
 		resumeLabel = resumeLabel .. ": " .. settings.resumeCache.title
 	end
 	_showMenu(self, _text(self, "ABS"), {
-		{ label = resumeLabel, resume = true },
-		{ label = _text(self, "ABS_BROWSE"), browse = true },
+		{ label = resumeLabel, resume = true, binding = { kind = "recent", label = _text(self, "ABS_RESUME") } },
+		{ label = _text(self, "ABS_BROWSE"), browse = true, binding = { kind = "browse", label = _text(self, "ABS_BROWSE") } },
 		{ label = _text(self, "ABS_SETTINGS"), settings = true },
 	}, function(entry)
 		if entry.resume then
@@ -1074,22 +1190,9 @@ function showMenu(self)
 		elseif entry.settings then
 			self:settingsShow()
 		else
-			_libraryId(self, function(libraryId, err)
-				if not libraryId then self:_message("ABS_ERROR", err) return end
-				_showMenu(self, _text(self, "ABS_BROWSE"), {
-					{ label = _text(self, "ABS_BOOKS"), books = true },
-					{ label = _text(self, "ABS_SERIES"), series = true },
-					{ label = _text(self, "ABS_AUTHORS"), authors = true },
-					{ label = _text(self, "ABS_SEARCH"), search = true },
-				}, function(choice)
-					if choice.books then _showBooks(self, libraryId)
-					elseif choice.series then _showSeries(self, libraryId)
-					elseif choice.authors then _showAuthors(self, libraryId)
-					else _showSearch(self, libraryId) end
-				end)
-			end)
+			_showBrowse(self)
 		end
-	end)
+	end, { kind = "root", label = _text(self, "ABS") })
 end
 
 
@@ -1163,32 +1266,100 @@ end
 
 --[[ Settings -------------------------------------------------------------- ]]
 
--- One preset key can mean "resume the latest audiobook". The listener is
--- installed with a smaller priority magnitude than Standalone Radio's own preset
--- listeners (-100), so it is asked first and can decline by returning EVENT_UNUSED.
-function _installPresetKey(self)
-	local slot = tonumber(self:getSettings().resumePreset) or 0
-	if self.presetKeySlot == slot and self.presetKeyHandle then return true end
-	if self.presetKeyHandle then
-		Framework:removeListener(self.presetKeyHandle)
-		self.presetKeyHandle, self.presetKeySlot = nil, nil
-	end
-	if slot < 1 or slot > 6 then return false end
-	local handle = Framework:addActionListener("play_preset_" .. tostring(slot), self, function(applet)
-		local cached = applet:getSettings().resumeCache
-		if not cached or not cached.id then return EVENT_UNUSED end
-		if not _configured(applet:getSettings()) then return EVENT_UNUSED end
-		log:warn("Audiobookshelf: preset key ", tostring(slot), " resumes ", tostring(cached.title))
-		_resumeLatest(applet)
-		return EVENT_CONSUME
-	end, -50)
-	if handle then
-		self.presetKeyHandle, self.presetKeySlot = handle, slot
-		log:warn("Audiobookshelf: preset key ", tostring(slot), " is claimed for resume")
-		return true
-	end
-	return false
+--[[ Preset keys
+
+A held key stores what is on the screen: the highlighted row's target when it has
+one (a book, a series, an author), otherwise the screen itself (the recently
+played list, a book list, the browse menu). A short press opens whatever that key
+holds. While no Audiobookshelf screen is up and no book is playing, both fall
+through to Standalone Radio, which stores and plays radio stations in the same
+slots -- so a slot belongs either to the applet or to a station, never both.
+
+Three applets answer these keys on this radio, in the order Framework asks them
+(it sorts listeners by the magnitude of the priority):
+
+  0.1  this applet, while a key is bound and an Audiobookshelf screen is up
+  0.5  Subsonic's favourite lists (play_preset_N / set_preset_N at -0.5)
+  100  Standalone Radio, which stores and plays radio stations
+
+so a key this applet has bound wins over a Subsonic favourite list and over the
+radio's station in that slot; with nothing bound, or no Audiobookshelf screen up
+for a hold, it declines (EVENT_UNUSED) and the next handler runs as before.
+--]]
+
+local function _bindingLabel(self, binding)
+	if not binding then return _text(self, "ABS_KEY_EMPTY") end
+	if binding.label and binding.label ~= "" then return tostring(binding.label) end
+	return tostring(binding.kind or "?")
 end
+
+
+local function _holdPreset(self, slot)
+	-- Only what is on an Audiobookshelf screen is bound: with a book playing in the
+	-- background another applet's screens may be up, and a hold there means
+	-- something else to them.
+	local binding = _bindingForWindow(_bindableWindow())
+	if not binding then return EVENT_UNUSED end
+	local settings = self:getSettings()
+	settings.bindings = settings.bindings or {}
+	settings.bindings[tostring(slot)] = {
+		kind = binding.kind, id = binding.id, libraryId = binding.libraryId,
+		sort = binding.sort, desc = binding.desc, label = binding.label,
+	}
+	self:storeSettings()
+	log:warn("Audiobookshelf: hold on key ", tostring(slot), " bound ", tostring(binding.kind),
+		" ", tostring(binding.label))
+	_toast(self, string.format(_text(self, "ABS_KEY_SAVED"), tostring(slot), _bindingLabel(self, binding)))
+	return EVENT_CONSUME
+end
+
+
+local function _pressPreset(self, slot)
+	local settings = self:getSettings()
+	local binding = settings.bindings and settings.bindings[tostring(slot)]
+	if not binding then return EVENT_UNUSED end
+	if not _configured(settings) then return EVENT_UNUSED end
+	log:warn("Audiobookshelf: key ", tostring(slot), " -> ", tostring(binding.kind), " ",
+		tostring(binding.label))
+	_applyBinding(self, binding)
+	return EVENT_CONSUME
+end
+
+
+local function _actionExists(name)
+	local ok, index = pcall(function() return Framework:_getActionEventIndexByName(name) end)
+	return ok and index ~= nil
+end
+
+
+-- Standalone Radio registers its preset actions in its own init, which can run
+-- after this one, and an action that does not exist yet makes addActionListener
+-- return nil; so the whole set is installed at once and retried until it lands.
+function _installPresetKeys(self)
+	if self.presetKeysInstalled then return true end
+	for slot = 1, 6 do
+		if not (_actionExists("play_preset_" .. slot) and _actionExists("set_preset_" .. slot)) then
+			return false
+		end
+	end
+	local handles = {}
+	for slot = 1, 6 do
+		local number = slot
+		handles[#handles + 1] = {
+			press = Framework:addActionListener("play_preset_" .. number, self, function(applet)
+				return _pressPreset(applet, number)
+			end, -0.1),
+			hold = Framework:addActionListener("set_preset_" .. number, self, function(applet)
+				return _holdPreset(applet, number)
+			end, -0.1),
+		}
+	end
+	self.presetKeyHandles = handles
+	self.presetKeysInstalled = true
+	log:warn("Audiobookshelf: preset keys 1-6 are watched")
+	return true
+end
+
 
 local function _editSetting(self, key, token, current, numeric, settingsWindow)
 	local window = Window("text_list", _text(self, token))
@@ -1198,7 +1369,6 @@ local function _editSetting(self, key, token, current, numeric, settingsWindow)
 		local settings = self:getSettings()
 		settings[key] = numeric and tonumber(entered) or entered
 		self:storeSettings()
-		if key == "resumePreset" then self:_installPresetKey() end
 		widget:getWindow():hide()
 		if settingsWindow then settingsWindow:hide() end
 		self:settingsShow()
@@ -1215,7 +1385,6 @@ function settingsShow(self)
 		{ "port", "ABS_PORT", settings.port, true },
 		{ "apiKey", "ABS_API_KEY", settings.apiKey, false },
 		{ "libraryId", "ABS_LIBRARY", settings.libraryId, false },
-		{ "resumePreset", "ABS_RESUME_PRESET", settings.resumePreset or 0, true },
 	}
 	local entries = {}
 	for i, field in ipairs(fields) do
@@ -1227,10 +1396,29 @@ function settingsShow(self)
 		label = _text(self, "ABS_PROGRESS") .. ": " .. _text(self, settings.progress == false and "ABS_OFF" or "ABS_ON"),
 		toggle = "progress",
 	}
+	-- the preset keys, and how they are set
+	for slot = 1, 6 do
+		local binding = (settings.bindings or {})[tostring(slot)]
+		if binding then
+			entries[#entries + 1] = {
+				label = string.format(_text(self, "ABS_KEY_BOUND"), tostring(slot), _bindingLabel(self, binding)),
+				clearKey = tostring(slot),
+			}
+		end
+	end
+	entries[#entries + 1] = { label = _text(self, "ABS_KEY_HINT"), hint = true }
 	entries[#entries + 1] = { label = _text(self, "ABS_TEST"), test = true }
 	local settingsWindow
 	settingsWindow = _showMenu(self, self:string("ABS_SERVER_SETTINGS"), entries, function(entry)
-		if entry.toggle then
+		if entry.hint then
+			return
+		elseif entry.clearKey then
+			local current = self:getSettings()
+			if current.bindings then current.bindings[entry.clearKey] = nil end
+			self:storeSettings()
+			settingsWindow:hide()
+			self:settingsShow()
+		elseif entry.toggle then
 			local current = self:getSettings()
 			current[entry.toggle] = (current[entry.toggle] == false)
 			self:storeSettings()
@@ -1312,13 +1500,27 @@ function init(self)
 		end, -0.5)
 	end
 
-	-- The preset key that means "resume the latest audiobook". It is claimed only
-	-- while a book is known: with nothing to resume the key stays the radio's own
-	-- preset, so a station bound to that slot still plays.
-	self:_installPresetKey()
-	-- Standalone Radio registers its preset actions in its own init, which may
-	-- run after this one; try again shortly if the action did not exist yet.
-	Timer(5000, function() self:_installPresetKey() end, true):start()
+	-- Preset keys (see the block before the settings section). A slot that the
+	-- numeric setting of an earlier version named becomes a binding for the
+	-- recently played list, so an existing setup keeps working.
+	local settings = self:getSettings()
+	settings.bindings = settings.bindings or {}
+	local legacy = tonumber(settings.resumePreset) or 0
+	if legacy >= 1 and legacy <= 6 and not settings.bindings[tostring(legacy)] then
+		settings.bindings[tostring(legacy)] = { kind = "recent", label = _text(self, "ABS_RESUME") }
+		self:storeSettings()
+	end
+	local attempts = 0
+	local install
+	install = function()
+		if self:_installPresetKeys() then return end
+		attempts = attempts + 1
+		if attempts <= 20 then
+			local timer = Timer(3000, install, true)
+			timer:start()
+		end
+	end
+	install()
 
 	-- Keep the cached resume target warm, so the preset key needs no round trip.
 	local refresh = Timer(300000, function()

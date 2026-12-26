@@ -34,9 +34,9 @@ ABS_LIBRARY
 	FR	Bibliothèque (id, vide = première)
 
 ABS_RESUME_PRESET
-	DE	Fortsetzen auf Taste (0 = aus)
-	EN	Resume on preset key (0 = off)
-	FR	Reprendre sur touche (0 = inactif)
+	DE	Zuletzt gehört auf Taste (0 = aus)
+	EN	Recently played on preset key (0 = off)
+	FR	Écoutés récemment sur touche (0 = inactif)
 
 ABS_PROGRESS
 	DE	Hörposition melden
@@ -197,3 +197,23 @@ ABS_FROM_START
 	DE	Von vorne abspielen
 	EN	Play from start
 	FR	Lire depuis le début
+
+ABS_KEY_SAVED
+	DE	Taste %s: %s
+	EN	Key %s: %s
+	FR	Touche %s : %s
+
+ABS_KEY_BOUND
+	DE	Taste %s: %s (drücken zum Löschen)
+	EN	Key %s: %s (press to clear)
+	FR	Touche %s : %s (appuyer pour effacer)
+
+ABS_KEY_EMPTY
+	DE	nichts
+	EN	nothing
+	FR	rien
+
+ABS_KEY_HINT
+	DE	Taste gedrückt halten = diesen Bildschirm belegen
+	EN	Hold a preset key to bind this screen
+	FR	Maintenir une touche pour lier cet écran
