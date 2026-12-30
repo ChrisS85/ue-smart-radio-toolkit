@@ -6,3 +6,5 @@ release/*.bin
 release/versions.txt
 __pycache__/
 source/toolkit/target/
+source/viewer/target/
+source/viewer/squeezeplay/

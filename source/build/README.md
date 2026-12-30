@@ -8,13 +8,13 @@
 
 `fetch_all.py` downloads every public source the scripts below and `check_changes.py` need into one folder and checks
 each by SHA-256 or git commit (`--list` shows them first; `--local <folder>` and `--git <name>=<clone>` take copies you
-already have). With `--cache <that folder>` each script then builds without the network; `build_kernel.sh` and
-`build_toolkit.cmd` take the same `--cache`. `sxm.py` has no download address: give it to `fetch_all.py` in a
+already have). With `--cache <that folder>` each script then builds without the network; `build_kernel.sh`,
+`build_toolkit.cmd` and `build_viewer.cmd` take the same `--cache`. `sxm.py` has no download address: give it to `fetch_all.py` in a
 `--local` folder (`HELPERS.md`).
 
-Every program in the released files can be rebuilt from this repository and public sources. The released files (the
-Toolkit and the three package zips) are attached to the GitHub Release v1.1.2,
-https://github.com/HieronymusFox/ue-smart-radio-toolkit/releases/tag/v1.1.2; to check or compare, download them into
+Every program in the released files can be rebuilt from this repository and public sources. The released files
+are attached to the GitHub Release v1.1.3,
+https://github.com/HieronymusFox/ue-smart-radio-toolkit/releases/tag/v1.1.3; to check or compare, download them into
 `release\`. Each script below
 downloads the public sources it needs (or takes them from a folder you give), checks each against its pinned SHA-256
 or git commit, builds, and compares the result with the released file. `expected.sha256` lists the released files'
@@ -29,6 +29,7 @@ hashes; a script prints `MATCH` or `DIFFERENT` for each program it builds.
 | Standalone Radio Apps | `busybox`, `jive_alsa` (patched firmware programs) | `build_patches.py` | `PATCHES.md` | Windows |
 | Kernel Package | `Image` | `build_kernel.sh` | `KERNEL.md` | x86-64 Linux |
 | UE Smart Radio Toolkit | `UESmartRadioToolkit.exe` | `build_toolkit.cmd` | `TOOLKIT.md` | Windows |
+| Radio Viewer | `radio-viewer.exe` | `build_viewer.cmd` | `source\viewer\README.md` | Windows |
 | Custom Wi-Fi Package | `ar6000.ko`, `athwlan.bin` | in `source\wifi\source\` | `source\wifi\source\driver\BUILDING.md`, `source\wifi\source\firmware\BUILDING.md` | Linux; Windows or Linux |
 
 The scripts written in Python need Python 3.8 or later and use only its standard library. Run them as

@@ -31,6 +31,7 @@ branches `standalone-base/ue-smart-radio`, `standalone-base/ue-smart-radio-sbbas
 | libpng | 1.6.59 | <https://github.com/pnggroup/libpng> |
 | libjpeg-turbo | 3.2.0, 3.2.1 | <https://github.com/libjpeg-turbo/libjpeg-turbo> |
 | SDL_image | 1.2.5 (SqueezePlay commit `758bc11`) and 1.2.12 | <https://github.com/ralph-irving/squeezeplay>, <https://github.com/libsdl-org/SDL_image> |
+| SqueezePlay for Windows | 9.0.0 r1597, commit `9bad3c1f55f45575d985c37d73c4f1513c5a64d7`. One byte of `squeezeplay.exe` is changed in Radio Viewer (`source/viewer/kit.py`). | <https://sourceforge.net/projects/lmsclients/files/squeezeplay/windows/>, source <https://github.com/ralph-irving/squeezeplay> |
 | Mongoose | 7.24 | <https://github.com/cesanta/mongoose> |
 
 The exact archive checksums and commits are in `source/build/deps_*.json` and `changes/README.md`; the build and check

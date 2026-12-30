@@ -1,13 +1,15 @@
-<!-- TOOLKIT.md: how to rebuild UESmartRadioToolkit.exe from source/toolkit and compare it with the released file -->
+<!-- TOOLKIT.md: how UESmartRadioToolkit.exe is built from source/toolkit, and how to check the released file -->
 # The Toolkit: UESmartRadioToolkit.exe
 
 `build_toolkit.cmd` in this folder builds the Windows program `UESmartRadioToolkit.exe` from the Rust workspace in
-`source/toolkit` and compares it with `release/UESmartRadioToolkit.exe`. Built with the tools below, the two files are
-equal in every byte except the fields the linker writes anew on every link (see Comparison).
+`source/toolkit`.
 
-The released `UESmartRadioToolkit.exe` is a file of the GitHub Release v1.1.2
-(https://github.com/HieronymusFox/ue-smart-radio-toolkit/releases/tag/v1.1.2); download it into `release/` before the
-build, or the script builds and says where to get it instead of comparing.
+The released file is built by GitHub with this script (`.github/workflows/toolkit.yml`, job Release exe). GitHub signs a
+record of the file and its source. To check a downloaded file with the GitHub CLI:
+
+    gh attestation verify UESmartRadioToolkit.exe --repo HieronymusFox/ue-smart-radio-toolkit
+
+GitHub's linker can be newer than the one below. A file built on another PC then differs from the released file.
 
 ## Tools
 
@@ -48,7 +50,7 @@ Options after the script name are passed to `cargo build`, for example `--offlin
    The program carries the paths of its source files in its error messages; with these maps they are the same as in
    the released file wherever the repository and the tools are installed;
 3. compares `source/toolkit/target/release/UESmartRadioToolkit.exe` with `release/UESmartRadioToolkit.exe` using
-   `compare_pe.py`.
+   `compare_pe.py`, when the released file was downloaded into `release/`.
 
 The script clears `RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS` and `CARGO_TARGET_DIR`. The cargo configuration of the
 computer must not add other compiler flags (`build.rustflags` or `target.x86_64-pc-windows-msvc.rustflags`). The
@@ -65,5 +67,5 @@ paths of the repository, the Rust installation and the cargo home must not conta
 - the GUID and age of the CodeView record (the identity of the program database, `UESmartRadioToolkit.pdb`).
 
 The MSVC linker writes a new time and a new program database identity on every link, so these fields differ between
-any two builds. Every other byte must be equal. The script prints `MATCH-EXCEPT-LINKER-STAMP` and exits 0, or prints
+any two builds. With the same linker every other byte is equal. The script prints `MATCH-EXCEPT-LINKER-STAMP` and exits 0, or prints
 `DIFFERENT` with the offsets and sections of the differing bytes and exits 1.
