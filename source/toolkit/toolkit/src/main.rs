@@ -20,6 +20,9 @@ use std::time::{Duration, Instant};
 
 mod cli;
 mod online;
+mod others;
+
+use others::{OthersList, OthersWork};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -126,6 +129,8 @@ fn watch_pause(failed: u32) -> u64 {
 struct Folder {
     /// The packages, newest first within each kind.
     packages: Vec<Listed>,
+    /// The packages of other makers, for the sixth card.
+    others: package::Others,
     /// The firmware files, newest first.
     firmware: Vec<firmware::Found>,
     /// How many times the folder has been listed: a selection made before the last listing is looked up in it again.
@@ -536,6 +541,11 @@ struct Toolkit {
     work: Arc<Mutex<Work>>,
     apps: Arc<Mutex<Work>>,
     kernel: Arc<Mutex<Work>>,
+    /// The card "3rd party packages" of the radio picked, its open list, and a list that was asked for when the packages
+    /// folder had changed (as `select_wait`).
+    others: Arc<Mutex<OthersWork>>,
+    others_list: Option<OthersList>,
+    others_wait: Option<u64>,
     backup: Arc<Mutex<BackupWork>>,
     /// Set when the user presses Stop while a backup runs; checked by `radiolink::backup::backup` before each item.
     stop_backup: Arc<AtomicBool>,
@@ -549,6 +559,8 @@ struct Toolkit {
     show_hook_done: bool,
     /// The "Online updates" window, its Stop, and the new Toolkit that has taken this one's place: its version
     /// and where it is.
+    /// The "What to install" window is open.
+    help: bool,
     online: Arc<Mutex<Online>>,
     stop_online: Arc<AtomicBool>,
     renewed: Arc<Mutex<Option<(String, PathBuf)>>>,
@@ -1944,8 +1956,8 @@ fn main_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
     ui.add(egui::Button::new(RichText::new(text).color(Color32::WHITE).strong()).fill(ACC).min_size(vec2(96.0, 34.0)).corner_radius(6))
 }
 
-/// A button of a card: "Remove" and "Select package" plain and as wide as each other, the button of a
-/// selection green and as wide as its words.
+/// A button of a card: "Restore", "Back up", "Remove" and "Select package" as wide as each other, so that they
+/// stand in two columns; the button of a selection green and as wide as its words.
 fn card_button(ui: &mut egui::Ui, text: &str, main: bool) -> egui::Response {
     let label = RichText::new(text).color(if main { Color32::WHITE } else { INK });
     let button = if main { egui::Button::new(label.strong()).fill(ACC) } else { egui::Button::new(label).fill(Color32::WHITE).stroke(Stroke::new(1.0, Color32::from_rgb(180, 178, 169))) };
@@ -1974,8 +1986,8 @@ fn column_edges(width: f32) -> ([f32; 7], f32) {
     (edges, x.round())
 }
 
-/// The least width of a card's button, and the room `text` takes as one.
-const CARD_BUTTON: f32 = 100.0;
+/// The least width of a card's button (that of "Select package"), and the room `text` takes as one.
+const CARD_BUTTON: f32 = 104.0;
 
 fn card_button_width(ui: &egui::Ui, text: &str) -> f32 {
     let font = egui::TextStyle::Button.resolve(ui.style());
@@ -2010,6 +2022,8 @@ struct RadioSlots {
     work: Arc<Mutex<Work>>,
     apps: Arc<Mutex<Work>>,
     kernel: Arc<Mutex<Work>>,
+    others: Arc<Mutex<OthersWork>>,
+    others_list: Option<OthersList>,
     backup: Arc<Mutex<BackupWork>>,
     firmware: Arc<Mutex<Fw>>,
     fw_send: Arc<Mutex<FwSend>>,
@@ -2024,6 +2038,8 @@ impl RadioSlots {
             work: Arc::new(Mutex::new(Work::Idle)),
             apps: Arc::new(Mutex::new(Work::Idle)),
             kernel: Arc::new(Mutex::new(Work::Idle)),
+            others: Arc::new(Mutex::new(OthersWork::Idle)),
+            others_list: None,
             backup: Arc::new(Mutex::new(BackupWork::Idle)),
             firmware: Arc::new(Mutex::new(Fw::None)),
             fw_send: Arc::new(Mutex::new(FwSend::Idle)),
@@ -2035,11 +2051,11 @@ impl RadioSlots {
 
     /// The operation running on this radio, in a few words, and how far along it is; none when the radio is free.
     fn running(&self) -> Option<(&'static str, f32)> {
-        running_of(&self.work, &self.apps, &self.kernel, &self.backup, &self.fw_send)
+        running_of(&self.work, &self.apps, &self.kernel, &self.others, &self.backup, &self.fw_send)
     }
 }
 
-fn running_of(work: &Mutex<Work>, apps: &Mutex<Work>, kernel: &Mutex<Work>, backup: &Mutex<BackupWork>, fw: &Mutex<FwSend>) -> Option<(&'static str, f32)> {
+fn running_of(work: &Mutex<Work>, apps: &Mutex<Work>, kernel: &Mutex<Work>, others: &Mutex<OthersWork>, backup: &Mutex<BackupWork>, fw: &Mutex<FwSend>) -> Option<(&'static str, f32)> {
     if let BackupWork::Running { part, restore, .. } = &*backup.lock().unwrap() {
         return Some((if *restore { "Restoring" } else { "Backing up" }, *part));
     }
@@ -2051,6 +2067,12 @@ fn running_of(work: &Mutex<Work>, apps: &Mutex<Work>, kernel: &Mutex<Work>, back
     }
     if let Work::Running { part, .. } = &*kernel.lock().unwrap() {
         return Some(("Installing kernel", *part));
+    }
+    match &*others.lock().unwrap() {
+        OthersWork::Running { part, .. } => return Some(("Working on apps", *part)),
+        // the moment between the end of its backup and its install
+        OthersWork::Backup => return Some(("Working on apps", 0.0)),
+        _ => {}
     }
     if let FwSend::Installing(_, part) = &*fw.lock().unwrap() {
         return Some(("Installing firmware", *part));
@@ -2085,6 +2107,46 @@ fn close_modal(ctx: &egui::Context, what: &str) -> (bool, bool) {
             });
         });
     (keep || modal.should_close(), close)
+}
+
+/// The chart of the "What to install" window, a row per card in their order: the card, whether it is needed, what it is for;
+/// the README has the same chart.
+const HELP_ROWS: [(&str, &str, &str); 6] = [
+    ("Backup", "Recommended", "A copy of the radio on the PC"),
+    ("Wi-Fi update", "Recommended", "Stable Wi-Fi (Can be used on any firmware version)"),
+    ("Firmware", "Required for the kernel and the apps", "9.0.2 r17160 or newer"),
+    ("Kernel", "Optional", "Corrections for the Wi-Fi chip"),
+    ("Apps", "Required for streaming without a server", "Live Radio, On-Demand and AirPlay"),
+    ("3rd party packages", "Optional", "Requires Apps. Allows additional packaged applications. (See documentation)"),
+];
+
+/// The "What to install" window. Returns whether it was closed.
+fn help_modal(ctx: &egui::Context) -> bool {
+    let mut close = false;
+    let modal = egui::Modal::new(egui::Id::unique("help"))
+        .frame(egui::Frame::NONE.fill(Color32::WHITE).corner_radius(14).inner_margin(egui::Margin::same(24)))
+        .show(ctx, |ui| {
+            ui.set_width(900.0);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.label(RichText::new("What to install").size(18.0).strong().color(INK));
+            ui.add_space(12.0);
+            for (n, (card, need, what)) in HELP_ROWS.iter().enumerate() {
+                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
+                ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, LINE));
+                let at = egui::pos2(r.left() + 12.0, r.center().y);
+                ui.painter().circle_filled(at, 11.0, ACC);
+                ui.painter().text(at, egui::Align2::CENTER_CENTER, (n + 1).to_string(), FontId::proportional(12.5), Color32::WHITE);
+                for (x, words, color) in [(34.0, card, INK), (172.0, need, if need.starts_with("Required") { ACC_INK } else { INK }), (436.0, what, INK2)] {
+                    let part = egui::Rect::from_min_max(egui::pos2(r.left() + x, r.top()), r.max);
+                    let mut place = ui.new_child(egui::UiBuilder::new().max_rect(part).layout(Layout::left_to_right(Align::Center)));
+                    place.add(egui::Label::new(RichText::new(*words).size(13.5).color(color)).selectable(false));
+                }
+            }
+            ui.separator();
+            ui.add_space(14.0);
+            button_row(ui, |ui| close = plain_button(ui, "Close").clicked());
+        });
+    close || modal.should_close()
 }
 
 /// The question of the "Restart radio" button: "Restart <name>?". Returns (restart, close without restarting).
@@ -2305,7 +2367,25 @@ enum Selecting {
     Selected(usize),
 }
 
-/// The "Select package" list: what the packages folder holds for one card,
+/// The packages folder's path under a list's title: a click opens the folder.
+fn folder_line(ui: &mut egui::Ui, folder: &Path) -> egui::Response {
+    let path = ui.add(egui::Label::new(RichText::new(folder.display().to_string()).size(12.5).color(INK3)).wrap().sense(Sense::click()));
+    if path.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        ui.painter().hline(path.rect.x_range(), path.rect.bottom() - 1.0, Stroke::new(1.0, INK3));
+    }
+    if path.clicked() {
+        open_folder(folder);
+    }
+    path
+}
+
+/// What a list says when the folder holds nothing for it; `name` is the card's.
+fn none_words(name: &str) -> String {
+    format!("No {} packages are available. None were found in the packages folder.", name)
+}
+
+/// The "Select package" list : what the packages folder holds for one card,
 /// newest first, the newest valid line picked at first. `name` is the card's: "Apps" gives "Apps packages". The
 /// folder's path under the title opens the folder. A line that cannot be selected is grey.
 fn select_modal(ctx: &egui::Context, name: &str, folder: &Path, lines: &[Line], picked: Option<usize>) -> Selecting {
@@ -2317,17 +2397,10 @@ fn select_modal(ctx: &egui::Context, name: &str, folder: &Path, lines: &[Line], 
             ui.set_width(470.0);
             ui.spacing_mut().item_spacing.y = 4.0;
             ui.label(RichText::new(format!("{} packages", name)).size(18.0).strong().color(INK));
-            let path = ui.add(egui::Label::new(RichText::new(folder.display().to_string()).size(12.5).color(INK3)).wrap().sense(Sense::click()));
-            if path.hovered() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                ui.painter().hline(path.rect.x_range(), path.rect.bottom() - 1.0, Stroke::new(1.0, INK3));
-            }
-            if path.clicked() {
-                open_folder(&folder);
-            }
+            folder_line(ui, folder);
             ui.add_space(10.0);
             if lines.is_empty() {
-                ui.add(egui::Label::new(RichText::new(format!("No {} packages are available. None were found in the packages folder.", name)).size(13.5).color(INK2)).wrap());
+                ui.add(egui::Label::new(RichText::new(none_words(name)).size(13.5).color(INK2)).wrap());
             }
             egui::ScrollArea::vertical().max_height(330.0).show(ui, |ui| {
                 for (i, line) in lines.iter().enumerate() {
@@ -2368,7 +2441,7 @@ fn select_modal(ctx: &egui::Context, name: &str, folder: &Path, lines: &[Line], 
                 }
             });
             ui.add_space(12.0);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            button_row(ui, |ui| {
                 if lines.is_empty() {
                     close = main_button(ui, "Close").clicked();
                 } else {
@@ -2613,8 +2686,12 @@ fn data_folder_modal(ctx: &egui::Context, view: &DataView, turning_on: bool) -> 
     ask
 }
 
-/// The gap under a card.
-const CARD_GAP: f32 = 10.0;
+/// The gap under a card, beside the cards and under the panel at the right.
+const CARD_GAP: f32 = 8.0;
+/// The room above and below a card's contents.
+const CARD_PAD: i8 = 6;
+/// The height of a card's contents: a title with two lines of text.
+const CARD_ROOM: f32 = 52.0;
 /// The room at the left of the cards for their numbers, and the radius of a number's circle.
 const STEP_ROOM: f32 = 42.0;
 const STEP_RADIUS: f32 = 14.0;
@@ -2631,7 +2708,8 @@ impl Steps {
         let all = ui.available_rect_before_wrap();
         let place = egui::Rect::from_min_max(egui::pos2(all.left() + STEP_ROOM, all.top()), all.max);
         let card = ui.scope_builder(egui::UiBuilder::new().max_rect(place), add).response.rect;
-        self.circles.push(egui::pos2(all.left() + STEP_RADIUS + 1.0, (card.top() + card.bottom() - CARD_GAP) / 2.0));
+        let under = CARD_GAP - ui.spacing().item_spacing.y;
+        self.circles.push(egui::pos2(all.left() + STEP_RADIUS + 1.0, (card.top() + card.bottom() - under) / 2.0));
     }
 
     /// Draws the numbers and the arrows, once the cards' heights are known.
@@ -2656,9 +2734,9 @@ fn arrow(from: egui::Pos2, to: egui::Pos2) -> (egui::Pos2, egui::Pos2) {
     (egui::pos2(from.x, from.y + STEP_RADIUS + 3.0), egui::pos2(to.x, to.y - STEP_RADIUS - 3.0))
 }
 
-/// The rows' pictures: Wi-Fi, Firmware, Apps, Kernel and Backup,
-/// for the letters W, F, A, K and B; set once when the window opens.
-static ICONS: std::sync::OnceLock<[egui::TextureHandle; 5]> = std::sync::OnceLock::new();
+/// The rows' pictures: Wi-Fi, Firmware, Apps, Kernel, Backup and 3rd party
+/// packages; set once when the window opens.
+static ICONS: std::sync::OnceLock<[egui::TextureHandle; 6]> = std::sync::OnceLock::new();
 
 /// One white row of the radio picked: its picture on a white tile (a letter in a dark square where there is no
 /// picture), a title, a line of text, and what `right` adds at the end of the row (`reserve` is the room kept for it);
@@ -2669,13 +2747,13 @@ fn item(ui: &mut egui::Ui, open: bool, letter: &str, title: &str, text: &str, co
         .fill(Color32::WHITE)
         .stroke(Stroke::new(1.0, if open { ACC_LINE } else { LINE }))
         .corner_radius(8)
-        .inner_margin(egui::Margin::symmetric(14, 12))
+        .inner_margin(egui::Margin::symmetric(14, CARD_PAD))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-
-                // every card at least as tall as a title with two lines of text, its contents centred, so that the rows have the same height
-                ui.set_min_height(52.0);
+                // every card at least as tall as a title with two lines of text, its contents centered, so that the rows have
+                // the same height
+                ui.set_min_height(CARD_ROOM);
                 let (r, _) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
                 let picture = ICONS.get().and_then(|icons| match letter {
                     "W" => Some(&icons[0]),
@@ -2683,6 +2761,7 @@ fn item(ui: &mut egui::Ui, open: bool, letter: &str, title: &str, text: &str, co
                     "A" => Some(&icons[2]),
                     "K" => Some(&icons[3]),
                     "B" => Some(&icons[4]),
+                    "3" => Some(&icons[5]),
                     _ => None,
                 });
                 match picture {
@@ -2707,16 +2786,28 @@ fn item(ui: &mut egui::Ui, open: bool, letter: &str, title: &str, text: &str, co
                 // less the gap before what stands at the right. A progress bar fills the room, and with the
                 // gap after it the card would come out wider than the others, and every card below it too.
                 let room = (ui.available_width() - reserve - ui.spacing().item_spacing.x).max(160.0);
+                // the words in the middle of the card's height, as its picture and its buttons: by their height in the pass
+                // before, and drawn once more when that was another one
+                let key = ui.scope_id().with(("words", letter));
+                let known: f32 = ui.data(|d| d.get_temp(key)).unwrap_or(CARD_ROOM);
                 ui.vertical(|ui| {
                     ui.set_max_width(room);
+                    ui.add_space(((CARD_ROOM - known) / 2.0).max(0.0).floor());
+                    let begin = ui.cursor().top();
                     ui.label(RichText::new(title).color(INK).strong().size(15.0));
                     ui.add(egui::Label::new(RichText::new(text).color(color).size(13.5)).wrap());
                     below(ui);
+                    let high = ui.cursor().top() - ui.spacing().item_spacing.y - begin;
+                    if (high - known).abs() > 0.5 {
+                        ui.data_mut(|d| d.insert_temp(key, high));
+                        ui.ctx().request_discard("a card's words have another height");
+                    }
                 });
                 ui.with_layout(Layout::right_to_left(Align::Center), right);
             });
         });
-    ui.add_space(CARD_GAP);
+    // (the usual space between two things is added twice: after the card, and after its place beside its number)
+    ui.add_space(CARD_GAP - 2.0 * ui.spacing().item_spacing.y);
 }
 
 impl Toolkit {
@@ -2745,6 +2836,7 @@ impl Toolkit {
             texture(ctx, "icon_apps", include_bytes!("../../assets/icon_apps.png"), false),
             texture(ctx, "icon_kernel", include_bytes!("../../assets/icon_kernel.png"), false),
             texture(ctx, "icon_backup", include_bytes!("../../assets/icon_backup.png"), false),
+            texture(ctx, "icon_packages", include_bytes!("../../assets/icon_packages.png"), false),
         ]);
         Toolkit {
             firmware: Arc::new(Mutex::new(Fw::None)),
@@ -2757,12 +2849,16 @@ impl Toolkit {
             work: Arc::new(Mutex::new(Work::Idle)),
             apps: Arc::new(Mutex::new(Work::Idle)),
             kernel: Arc::new(Mutex::new(Work::Idle)),
+            others: Arc::new(Mutex::new(OthersWork::Idle)),
+            others_list: None,
+            others_wait: None,
             backup: Arc::new(Mutex::new(BackupWork::Idle)),
             stop_backup: Arc::new(AtomicBool::new(false)),
             choices: HashMap::new(),
             select: None,
             select_wait: None,
             show_hook_done: false,
+            help: false,
             online: Arc::new(Mutex::new(Online::Closed)),
             stop_online: Arc::new(AtomicBool::new(false)),
             renewed: Arc::new(Mutex::new(None)),
@@ -2958,13 +3054,17 @@ impl Toolkit {
     /// line would stay until the Toolkit was closed, also the ones that say "Search again": after the search the radio
     /// has been read, and the line would still stand in place of what the radio has.
     fn clear_done(&mut self, address: Ipv4Addr) {
-        let (work, apps, kernel) = if self.current == Some(address) {
-            (self.work.clone(), self.apps.clone(), self.kernel.clone())
+        let (work, apps, kernel, others) = if self.current == Some(address) {
+            (self.work.clone(), self.apps.clone(), self.kernel.clone(), self.others.clone())
         } else if let Some(s) = self.slots.get(&address) {
-            (s.work.clone(), s.apps.clone(), s.kernel.clone())
+            (s.work.clone(), s.apps.clone(), s.kernel.clone(), s.others.clone())
         } else {
             return;
         };
+        let mut o = others.lock().unwrap();
+        if matches!(*o, OthersWork::Done { .. }) {
+            *o = OthersWork::Idle;
+        }
         let mut w = work.lock().unwrap();
         if matches!(*w, Work::Done { .. }) {
             *w = Work::Idle;
@@ -3004,12 +3104,13 @@ impl Toolkit {
         let packages_dir = data_dir().map(|d| d.join("Packages"));
         // taken before the files are read: a file that changes meanwhile makes the folder count as changed
         let stamp = packages_dir.as_deref().map(folder_stamp).unwrap_or_default();
-        let packages = packages_dir.as_deref().map(|d| package::list_folder(d, VERSION)).unwrap_or_default();
+        let (packages, others) = packages_dir.as_deref().map(|d| package::list_all(d, VERSION)).unwrap_or_default();
         radiolink::set_state_scripts(state_scripts(&packages));
         let listing = {
             let mut f = folder.lock().unwrap();
             f.stamp = stamp;
             f.packages = packages;
+            f.others = others;
             f.listing += 1;
             f.firmware_listed = false;
             f.listing
@@ -3280,6 +3381,15 @@ impl Toolkit {
                 let mut s = shared.lock().unwrap();
                 if s.rows.is_empty() {
                     s.rows.push(fake_row(&text));
+                    // `show.radios=3`: the same radio so many times, at the addresses after its own
+                    let n: u8 = text.lines().find_map(|l| l.strip_prefix("show.radios=")).and_then(|v| v.trim().parse().ok()).unwrap_or(1);
+                    for more in 1..n {
+                        let mut row = fake_row(&text);
+                        let mut a = row.radio.address.octets();
+                        a[3] = a[3].wrapping_add(more);
+                        row.radio.address = a.into();
+                        s.rows.push(row);
+                    }
                 }
                 s.searching = false;
                 ctx.request_repaint();
@@ -3500,7 +3610,7 @@ impl Toolkit {
     }
 
     fn header(&mut self, ui: &mut egui::Ui, searching: bool) {
-        egui::Frame::NONE.fill(HEAD).inner_margin(egui::Margin::symmetric(18, 12)).show(ui, |ui| {
+        egui::Frame::NONE.fill(HEAD).inner_margin(egui::Margin::symmetric(18, 8)).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.add(picture(&self.logo, 40.0));
                 ui.add_space(8.0);
@@ -3516,6 +3626,9 @@ impl Toolkit {
                     }
                     if head_button(ui, "  Check for online updates  ", true).clicked() {
                         self.start_online_check();
+                    }
+                    if head_button(ui, "  What to install  ", true).clicked() {
+                        self.help = true;
                     }
                 });
             });
@@ -3614,7 +3727,7 @@ impl Toolkit {
                 ui.painter().vline(r.left() + x, r.y_range(), Stroke::new(1.0, LINE));
             }
         };
-        let (r, _) = ui.allocate_exact_size(vec2(width, 32.0), Sense::hover());
+        let (r, _) = ui.allocate_exact_size(vec2(width, 28.0), Sense::hover());
         ui.painter().rect_filled(r, 0.0, BAND);
         for (i, name) in ["Radio", "Hardware version", "Address", "Wi-Fi update", "Firmware", "Kernel", "Apps", "Backup"].into_iter().enumerate() {
             let side = if i == 0 { Align2::LEFT_CENTER } else { Align2::CENTER_CENTER };
@@ -3634,7 +3747,7 @@ impl Toolkit {
             ui.painter().hline(r.x_range(), r.bottom(), Stroke::new(1.0, LINE));
         }
         for row in rows {
-            let (r, resp) = ui.allocate_exact_size(vec2(width, 46.0), Sense::click());
+            let (r, resp) = ui.allocate_exact_size(vec2(width, 44.0), Sense::click());
             let picked = self.selected == Some(row.radio.address);
             ui.painter().rect_filled(r, 0.0, if picked { SEL } else { Color32::WHITE });
             if picked {
@@ -3920,16 +4033,18 @@ impl Toolkit {
     /// The radio picked: who it is, then its rows on the left and what it says about itself on the right.
     fn detail(&mut self, ui: &mut egui::Ui, row: &Row) {
         let id = if let Known::Read(id) = &row.known { Some(id.as_ref()) } else { None };
-
         // no picture here: the radio's picture is in the list above, and so is the rename (a small pencil beside the name)
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.label(RichText::new(id.map(|i| i.name.as_str()).unwrap_or("Radio")).size(20.0).strong().color(INK));
-                let hardware = id.map(|i| Self::hardware(i)).filter(|h| !h.is_empty()).map(|h| format!("Hardware version {} · ", h)).unwrap_or_default();
-                ui.label(RichText::new(format!("{}{}", hardware, row.radio.address)).size(13.5).color(INK2));
+        // one line: "Selected" in a pill, as the states in the list, the name, and what follows it
+        ui.allocate_ui_with_layout(vec2(ui.available_width(), 26.0), Layout::left_to_right(Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
+            egui::Frame::NONE.fill(ACC).corner_radius(12).inner_margin(egui::Margin::symmetric(10, 2)).show(ui, |ui| {
+                ui.label(RichText::new("Selected").size(12.5).color(Color32::WHITE));
             });
+            ui.label(RichText::new(id.map(|i| i.name.as_str()).unwrap_or("Radio")).size(18.0).strong().color(INK));
+            let hardware = id.map(|i| Self::hardware(i)).filter(|h| !h.is_empty()).map(|h| format!("Hardware version {} · ", h)).unwrap_or_default();
+            ui.label(RichText::new(format!("{}{}", hardware, row.radio.address)).size(13.5).color(INK2));
         });
-        ui.add_space(12.0);
+        ui.add_space(6.0);
         let nothing = |_: &mut egui::Ui| {};
         match &row.known {
             Known::Read(id) => {
@@ -3939,14 +4054,14 @@ impl Toolkit {
                         ui.set_width(left);
                         self.rows_of(ui, row, id);
                     });
-                    ui.add_space(6.0);
+                    ui.add_space(CARD_GAP - ui.spacing().item_spacing.x);
                     let right = ui.available_width();
                     ui.allocate_ui_with_layout(vec2(right, 10.0), Layout::top_down(Align::Min), |ui| {
                         ui.set_width(right);
                         Self::facts(ui, row, id);
                         // "Restart radio", under "About this radio" at the right; not shown while this radio is at
                         // work, as the cards' buttons
-                        ui.add_space(10.0);
+                        ui.add_space(CARD_GAP - ui.spacing().item_spacing.y);
                         let state = self.restarts.lock().unwrap().get(&row.radio.address).cloned();
                         ui.allocate_ui_with_layout(vec2(right, 34.0), Layout::right_to_left(Align::Center), |ui| match state {
                             Some(None) => {
@@ -4239,13 +4354,14 @@ impl Toolkit {
     }
 
     /// The cards of the radio picked, numbered in the order things are installed, which is also that of the list's columns:
-    /// Backup, Wi-Fi update, Firmware, Kernel, Apps. The Wi-Fi update stands before the firmware because it brings the
+    /// Backup, Wi-Fi update, Firmware, Kernel, Apps, and the packages of other makers, which require the Apps package (they
+    /// have no column in the list). The Wi-Fi update stands before the firmware because it brings the
     /// radio back to its network after a firmware update; that update puts its own kernel on the radio and leaves the
     /// apps out, so these two come after it.
     fn rows_of(&mut self, ui: &mut egui::Ui, row: &Row, id: &Identity) {
-        let (packages, found, listing, firmware_listed) = {
+        let (packages, others_found, found, listing, firmware_listed) = {
             let f = self.folder.lock().unwrap();
-            (f.packages.clone(), f.firmware.clone(), f.listing, f.firmware_listed)
+            (f.packages.clone(), f.others.clone(), f.firmware.clone(), f.listing, f.firmware_listed)
         };
         // the folder listed again: a selection stays when its package is still there (the firmware files come in later)
         self.choices.retain(|slot, c| {
@@ -4270,6 +4386,13 @@ impl Toolkit {
                 self.select = Some(SelectDialog { slot, listing, picked: first_pick(&Self::lines_of(slot, id, &packages, &found)) });
             }
         }
+        if matches!(self.others_list, Some(OthersList::Select { listing: l, .. }) if l != listing) {
+            self.others_list = None;
+        }
+        if self.others_wait.is_some_and(|before| listing > before) {
+            self.others_wait = None;
+            self.others_list = Some(OthersList::Select { listing, marked: Vec::new() });
+        }
         self.show_hooks(id, &packages, &found, listing, firmware_listed);
         // the Backup row is the first
         let others = self.busy_but(None) || self.restarting(row.radio.address) || self.copying(row.radio.address).is_some();
@@ -4279,7 +4402,9 @@ impl Toolkit {
         steps.card(ui, |ui| self.firmware_row(ui, row, id, &found, listing, firmware_listed));
         steps.card(ui, |ui| self.package_row(ui, row, id, Kind::Kernel, &packages, listing));
         steps.card(ui, |ui| self.package_row(ui, row, id, Kind::Apps, &packages, listing));
+        steps.card(ui, |ui| self.others_row(ui, row, id, &others_found, listing));
         steps.draw(ui);
+        self.others_dialog(ui.ctx(), row, id, &others_found);
         // the "Select package" list of the card it was opened from
         if let Some(d) = self.select.clone() {
             let lines = Self::lines_of(d.slot, id, &packages, &found);
@@ -4328,6 +4453,8 @@ impl Toolkit {
                 if let Some(slot) = slot_of(value) {
                     self.select = Some(SelectDialog { slot, listing, picked: first_pick(&Self::lines_of(slot, id, packages, found)) });
                 }
+            } else if key == "show.others" {
+                self.show_others(value);
             } else if key == "show.fail" {
                 panic!("asked for by the test: {}", value.trim());
             } else if key == "show.data_folder" {
@@ -4389,9 +4516,20 @@ impl Toolkit {
         }
     }
 
-    /// True while a Wi-Fi, Apps or Kernel card of the radio picked works, the card of `kind` left out.
+    /// True while a Wi-Fi, Apps, Kernel or 3rd party card of the radio picked works, the card of `kind` left out.
     fn busy_but(&self, kind: Option<Kind>) -> bool {
+        self.others.lock().unwrap().at_work() || self.kinds_busy(kind)
+    }
+
+    /// The same of the Wi-Fi, Apps and Kernel cards alone.
+    fn kinds_busy(&self, kind: Option<Kind>) -> bool {
         Kind::ALL.into_iter().filter(|k| Some(*k) != kind).any(|k| matches!(*self.card_work(k).lock().unwrap(), Work::Running { .. }))
+    }
+
+    /// True while other work of the radio at `address` runs: a backup, a restart, a firmware, or a card beside the one that
+    /// asks (`cards`).
+    fn radio_busy(&self, cards: bool, address: Ipv4Addr) -> bool {
+        cards || self.backup_busy() || self.copying(address).is_some() || matches!(*self.fw_send.lock().unwrap(), FwSend::Installing(..))
     }
 
     /// The Wi-Fi, Apps or Kernel card: all three are drawn the same
@@ -4400,14 +4538,14 @@ impl Toolkit {
     /// Install.
     fn package_row(&mut self, ui: &mut egui::Ui, row: &Row, id: &Identity, kind: Kind, packages: &[Listed], listing: u64) {
         let (letter, title) = match kind {
-            Kind::Wifi => ("W", "Wi-Fi update"),
+            Kind::Wifi => ("W", "Wi-Fi update (Recommended)"),
             Kind::Apps => ("A", "Apps"),
-            Kind::Kernel => ("K", "Kernel"),
+            Kind::Kernel => ("K", "Kernel (Optional)"),
         };
         let slot = self.card_work(kind);
         let work = slot.lock().unwrap().clone();
         // nothing starts here while another card of this radio works
-        let others_busy = self.busy_but(Some(kind)) || self.backup_busy() || self.copying(row.radio.address).is_some() || matches!(*self.fw_send.lock().unwrap(), FwSend::Installing(..));
+        let others_busy = self.radio_busy(self.busy_but(Some(kind)), row.radio.address);
         let state = id.states.get(&kind);
         let nothing = |_: &mut egui::Ui| {};
         let mut next: Option<Work> = None;
@@ -4427,7 +4565,11 @@ impl Toolkit {
             Work::Ask(p) if !p.questions.is_empty() => {
                 // the question is the package's, or the one the radio's state asks for
                 let q = p.questions[0].clone();
-                item(ui, true, letter, &q.ask, &q.text, INK2, 230.0, |ui| {
+                // (a question that is open while another card works stays, without its buttons)
+                item(ui, !others_busy, letter, &q.ask, &q.text, INK2, if others_busy { 0.0 } else { 230.0 }, |ui| {
+                    if others_busy {
+                        return;
+                    }
                     // right to left: the main button first
                     if main_button(ui, "Yes, install").clicked() {
                         let mut p = p.clone();
@@ -4451,7 +4593,10 @@ impl Toolkit {
                     _ => r.ask_text.clone(),
                 };
                 let mut toggled = None;
-                item(ui, true, letter, &r.ask, &text, INK2, 230.0, |ui| {
+                item(ui, !others_busy, letter, &r.ask, &text, INK2, if others_busy { 0.0 } else { 230.0 }, |ui| {
+                    if others_busy {
+                        return;
+                    }
                     if main_button(ui, "Yes, remove").clicked() {
                         remove = Some((r.clone(), ticked));
                     }
@@ -4462,7 +4607,7 @@ impl Toolkit {
                     if let Some(o) = &r.option {
                         ui.add_space(6.0);
                         let mut t = ticked;
-                        if ui.checkbox(&mut t, RichText::new(&o.label).color(INK)).changed() {
+                        if ui.add_enabled(!others_busy, egui::Checkbox::new(&mut t, RichText::new(&o.label).color(INK))).changed() {
                             toggled = Some(t);
                         }
                     }
@@ -4617,7 +4762,15 @@ impl Toolkit {
                 _ => {}
             }
         }
-        self.take_opened(row, id);
+        if busy {
+            // other work began while the file was checked: it is not offered over that work, and is selected again
+            let mut slot = self.firmware.lock().unwrap();
+            if matches!(*slot, Fw::Good(_)) {
+                *slot = Fw::None;
+            }
+        } else {
+            self.take_opened(row, id);
+        }
         let sending = self.fw_send.lock().unwrap().clone();
         let (checking, bad) = match &*self.firmware.lock().unwrap() {
             Fw::Checking(name) => (Some(name.clone()), None),
@@ -4703,7 +4856,7 @@ impl Toolkit {
     /// shows each step the engine tells. Copies of what the installer removes or replaces, and what it printed, go to
     /// the data folder's `Changes`.
     fn start_install(&self, row: &Row, id: &Identity, p: Pending) {
-        if fake_radio_file().is_some() {
+        if fake_radio_file().is_some() || self.radio_busy(self.busy_but(Some(p.kind)), row.radio.address) {
             return;
         }
         let (shared, work, address, password, id) = (self.shared.clone(), self.card_work(p.kind), row.radio.address, row.password.clone(), id.clone());
@@ -4759,7 +4912,7 @@ impl Toolkit {
     /// Removes a package from the radio of `row` in a background thread, through radiolink's engine: by the installer the
     /// package keeps on the radio when it is there, else by the package in the folder.
     fn start_remove(&self, row: &Row, id: &Identity, r: Removal, ticked: bool) {
-        if fake_radio_file().is_some() {
+        if fake_radio_file().is_some() || self.radio_busy(self.busy_but(Some(r.kind)), row.radio.address) {
             return;
         }
         let (shared, work, address, password, id) = (self.shared.clone(), self.card_work(r.kind), row.radio.address, row.password.clone(), id.clone());
@@ -4871,6 +5024,8 @@ impl Toolkit {
             work: self.work.clone(),
             apps: self.apps.clone(),
             kernel: self.kernel.clone(),
+            others: self.others.clone(),
+            others_list: self.others_list.take(),
             backup: self.backup.clone(),
             firmware: self.firmware.clone(),
             fw_send: self.fw_send.clone(),
@@ -4882,6 +5037,9 @@ impl Toolkit {
         self.work = next.work;
         self.apps = next.apps;
         self.kernel = next.kernel;
+        self.others = next.others;
+        self.others_list = next.others_list;
+        self.others_wait = None;
         self.backup = next.backup;
         self.firmware = next.firmware;
         self.fw_send = next.fw_send;
@@ -4898,7 +5056,7 @@ impl Toolkit {
             return Some(("Installing firmware", part));
         }
         if self.current == Some(address) {
-            running_of(&self.work, &self.apps, &self.kernel, &self.backup, &self.fw_send)
+            running_of(&self.work, &self.apps, &self.kernel, &self.others, &self.backup, &self.fw_send)
         } else {
             self.slots.get(&address).and_then(|s| s.running())
         }
@@ -5042,7 +5200,7 @@ impl Toolkit {
                 // Room is kept for Stop, so the text and the bar end before it. A Restore has no Stop: it cannot be
                 // stopped.
                 let reserve = if *restore { 0.0 } else { STOP_ROOM };
-                item(ui, true, "B", "Backup", if stopping { "Stopping." } else { text }, INK2, reserve, |ui| {
+                item(ui, true, "B", "Backup (Recommended)", if stopping { "Stopping." } else { text }, INK2, reserve, |ui| {
                     if !*restore && !stopping && plain_button(ui, "Stop").clicked() {
                         stop.store(true, Ordering::SeqCst);
                     }
@@ -5059,15 +5217,15 @@ impl Toolkit {
                     _ => (backup_words(&list), INK2),
                 };
                 let shown = if others_busy { 0.0 } else if list.is_empty() { 1.0 } else { 2.0 };
-                item(ui, !others_busy, "B", "Backup", &text, color, 115.0 * shown, |ui| {
+                item(ui, !others_busy, "B", "Backup (Recommended)", &text, color, card_button_width(ui, "Back up") * shown, |ui| {
                     if others_busy {
                         return;
                     }
                     // right to left: Back up, then Restore beside it
-                    if main_button(ui, "Back up").clicked() {
+                    if card_button(ui, "Back up", true).clicked() {
                         go = true;
                     }
-                    if !list.is_empty() && plain_button(ui, "Restore").clicked() {
+                    if !list.is_empty() && card_button(ui, "Restore", false).clicked() {
                         open_dialog = true;
                     }
                 }, |_| {});
@@ -5128,7 +5286,10 @@ impl Toolkit {
                     }
                     done(true, format!("Done. {}", report));
                 }
-                Err(why) => done(false, format!("That did not work: {}.", why)),
+                Err(why) => {
+                    note_failure(&format!("Restore: {why}"));
+                    done(false, format!("That did not work: {}.", why))
+                }
             }
         });
     }
@@ -5212,8 +5373,8 @@ impl eframe::App for Toolkit {
             self.shared.lock().unwrap().working = working.clone();
             let offering = self.offer.lock().unwrap().as_ref().is_some_and(|o| o.result.is_none());
             keep_awake(busy || offering || matches!(*self.online.lock().unwrap(), Online::Loading { .. }));
-            let asking = [&self.work, &self.apps, &self.kernel].iter().any(|w| matches!(*w.lock().unwrap(), Work::Ask(_)));
-            self.hold_folder.store(busy || asking || self.select.is_some() || self.select_wait.is_some() || self.data_window.is_some(), Ordering::SeqCst);
+            let asking = [&self.work, &self.apps, &self.kernel].iter().any(|w| matches!(*w.lock().unwrap(), Work::Ask(_))) || self.others.lock().unwrap().asks();
+            self.hold_folder.store(busy || asking || self.others_list.is_some() || self.others_wait.is_some() || self.select.is_some() || self.select_wait.is_some() || self.data_window.is_some(), Ordering::SeqCst);
             // closing the window while a radio works asks first (a backup would end partway when the program is closed)
             let ctx = ui.ctx().clone();
             if ctx.input(|i| i.viewport().close_requested()) && busy && !self.close_anyway {
@@ -5246,7 +5407,7 @@ impl eframe::App for Toolkit {
             }
             // with one radio there is nothing to choose
             if self.selected.map_or(true, |a| !rows.iter().any(|r| r.radio.address == a)) {
-                self.selected = if rows.len() == 1 { Some(rows[0].radio.address) } else { None };
+                self.selected = if rows.len() == 1 || !rows.is_empty() && fake_radio_file().is_some() { Some(rows[0].radio.address) } else { None };
             }
             self.ensure_slots();
             // for tests and pictures: UESR_SHOW_RESTORE names a radio's address; once it is read, it is picked and its
@@ -5269,7 +5430,8 @@ impl eframe::App for Toolkit {
             let picked = self.selected.and_then(|a| rows.iter().find(|r| r.radio.address == a).cloned());
             // five rows are taller than a small window: the radio's page scrolls
             egui::ScrollArea::vertical().auto_shrink([false, false]).max_height((ui.available_height() - 30.0).max(0.0)).show(ui, |ui| {
-                egui::Frame::NONE.inner_margin(egui::Margin::symmetric(22, 16)).show(ui, |ui| {
+                // (the last card brings its own gap: with it the page's lower margin is as wide as the upper)
+                egui::Frame::NONE.inner_margin(egui::Margin { left: 22, right: 22, top: 22, bottom: 12 - CARD_GAP as i8 }).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 3.0;
                     match &picked {
                         Some(row) => self.detail(ui, row),
@@ -5340,6 +5502,9 @@ impl eframe::App for Toolkit {
             }
             self.data_folder_window(&ctx);
             self.online_window(&ctx, busy);
+            if self.help && help_modal(&ctx) {
+                self.help = false;
+            }
             if let Some(address) = self.restart_ask {
                 match rows.iter().find(|r| r.radio.address == address) {
                     Some(row) => {
@@ -5397,6 +5562,12 @@ fn work_area() -> Option<(f32, f32, f32, f32)> {
     }
 }
 
+/// The size the window opens with where the screen has room: wide enough for the list's eight columns, high enough for all
+/// six cards with three radios in the list, a question in the last card included.
+const START: [f32; 2] = [1140.0, 876.0];
+/// What a window's title bar and edges take of the screen's height (measured at 125 %: 38).
+const FRAME: f32 = 40.0;
+
 fn main() -> eframe::Result {
     // with a command the program works in the terminal; without one the window opens
     let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().to_string()).collect();
@@ -5405,15 +5576,14 @@ fn main() -> eframe::Result {
     }
     std::panic::set_hook(Box::new(|why| note_failure(&why.to_string())));
     let title = format!("UE Smart Radio Toolkit {}", VERSION);
-    // the window opens whole on the screen: no taller or
+    // the window opens whole on the screen : no taller or
     // wider than the work area with room for its title bar and edges, and centered in it
-    // wide enough for the list's eight columns
-    let (mut w, mut h) = (1140.0_f32, 840.0_f32);
+    let [mut w, mut h] = START;
     let mut viewport = egui::ViewportBuilder::default();
     if let Some((left, top, sw, sh)) = work_area() {
         w = w.min(sw - 20.0).max(400.0);
-        h = h.min(sh - 50.0).max(300.0);
-        viewport = viewport.with_position([left + ((sw - w) / 2.0).max(0.0), top + ((sh - 50.0 - h) / 2.0).max(0.0)]);
+        h = h.min(sh - FRAME).max(300.0);
+        viewport = viewport.with_position([left + ((sw - w) / 2.0).max(0.0), top + ((sh - FRAME - h) / 2.0).max(0.0)]);
     }
     // the program's own picture for the title bar and the taskbar: the radio's screen and dial, 256 pixels wide;
     // eframe makes the two sizes Windows asks for
@@ -5943,6 +6113,7 @@ mod tests {
             fn SetThreadExecutionState(flags: u32) -> u32;
         }
         const CONTINUOUS: u32 = 0x8000_0000;
+        let _alone = others::window_tests::WHOLE_WINDOW.lock().unwrap_or_else(|e| e.into_inner());
         let asked = |again: u32| unsafe { SetThreadExecutionState(CONTINUOUS | again) } & 3;
         assert_eq!(asked(0), 0);
         // the system and the screen
@@ -6350,7 +6521,7 @@ mod tests {
     /// The arrows between the numbers point down and touch neither circle, also between the lowest cards.
     #[test]
     fn an_arrow_stands_between_two_numbers() {
-        let lowest = 52.0 + 2.0 * 12.0 + CARD_GAP;
+        let lowest = CARD_ROOM + 2.0 * CARD_PAD as f32 + CARD_GAP;
         let (from, tip) = arrow(egui::pos2(15.0, 100.0), egui::pos2(15.0, 100.0 + lowest));
         assert!(from.y > 100.0 + STEP_RADIUS && tip.y < 100.0 + lowest - STEP_RADIUS);
         // room for the head and as much line again

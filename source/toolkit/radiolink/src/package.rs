@@ -256,8 +256,21 @@ fn describe(data: &[u8]) -> Option<(String, Description, Vec<u8>)> {
 /// The packages in `folder` (its zips that hold a description of a kind this Toolkit installs), newest first within
 /// each kind. `toolkit` is this program's version.
 pub fn list_folder(folder: &Path, toolkit: &str) -> Vec<Listed> {
-    let mut found = Vec::new();
-    let Ok(entries) = std::fs::read_dir(folder) else { return found };
+    list_all(folder, toolkit).0
+}
+
+/// The packages of other makers in the folder, and the app folders of its newest Apps package that can be installed.
+#[derive(Clone, Debug, Default)]
+pub struct Others {
+    pub packages: Vec<crate::third_party::Package>,
+    pub apps_names: Vec<String>,
+}
+
+/// As `list_folder`, with the packages of other makers; each file is read once.
+pub fn list_all(folder: &Path, toolkit: &str) -> (Vec<Listed>, Others) {
+    let (mut found, mut others) = (Vec::new(), Others::default());
+    let Ok(entries) = std::fs::read_dir(folder) else { return (found, others) };
+    let mut apps: Option<String> = None;
     for path in entries.flatten().map(|e| e.path()) {
         if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) {
             continue;
@@ -268,11 +281,25 @@ pub fn list_folder(folder: &Path, toolkit: &str) -> Vec<Listed> {
                 description.unknown = true;
             }
             let needs_toolkit = newer(&description.toolkit, toolkit);
+            if description.kind == Kind::Apps && !needs_toolkit && !description.unknown && apps.as_ref().is_none_or(|v| newer(&description.version, v)) {
+                others.apps_names = crate::third_party::apps_names(&beside_description(&data, "VERSION"));
+                apps = Some(description.version.clone());
+            }
             found.push(Listed { path, description, needs_toolkit, state_script });
+        } else if let Some(p) = crate::third_party::describe(&data, &path, toolkit) {
+            others.packages.push(p);
         }
     }
+    crate::third_party::sort(&mut others.packages);
     found.sort_by(|a, b| a.description.kind.cmp(&b.description.kind).then(version_numbers(&b.description.version).cmp(&version_numbers(&a.description.version))));
-    found
+    (found, others)
+}
+
+/// The text of a file that lies beside a package's description; empty when there is none.
+fn beside_description(data: &[u8], name: &str) -> String {
+    let list = members(data).unwrap_or_default();
+    let file = list.iter().find_map(|m| m.name.strip_suffix("/package.ini").filter(|t| !t.contains('/'))).and_then(|top| list.iter().find(|m| m.name == format!("{top}/{name}")));
+    file.and_then(|m| content(data, m)).map(|b| String::from_utf8_lossy(&b).to_string()).unwrap_or_default()
 }
 
 /// One file of an opened package: its path below the package's top folder, its md5, its bytes.

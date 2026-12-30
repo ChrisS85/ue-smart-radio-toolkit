@@ -8,6 +8,7 @@ pub mod firmware;
 pub mod kernel;
 pub mod offer;
 pub mod package;
+pub mod third_party;
 pub mod wifi;
 
 use russh::client;
@@ -164,6 +165,8 @@ pub struct Identity {
     /// The description an installed package keeps on the radio beside its installer, by kind: what a Remove
     /// needs when the packages folder holds no package of that kind.
     pub kept: BTreeMap<package::Kind, package::Description>,
+    /// The apps of other makers, and what is needed to judge whether one can go on this radio.
+    pub third_party: third_party::OnRadio,
 }
 
 /// The state scripts of the packages in the folder, one per kind (the newest valid package's), with whether each
@@ -259,6 +262,7 @@ impl Identity {
             states: BTreeMap::new(),
             states_unread: false,
             kept: BTreeMap::new(),
+            third_party: third_party::OnRadio::from_lines(text),
         }
     }
 
@@ -353,8 +357,24 @@ const QUIET: u64 = 20;
 
 /// As `login`; `quiet`: a longer silence for a connection that is worth keeping (a backup's).
 async fn login_for(address: Ipv4Addr, password: &str, quiet: u64) -> Result<Session, LinkError> {
-    let config = Arc::new(client::Config { inactivity_timeout: Some(Duration::from_secs(quiet)), preferred: preferred(), ..Default::default() });
-    let connect = client::connect(config, (address, ssh_port(address)), Accept);
+    login_over(client::connect(config_for(quiet), (address, ssh_port(address)), Accept), password).await
+}
+
+/// As `login_for`, for a radio that is just starting: an address that does not answer at once is given up after two
+/// seconds, so that the next try finds the radio as soon as it is there.
+async fn login_soon(address: Ipv4Addr, password: &str, quiet: u64) -> Result<Session, LinkError> {
+    let stream = match tokio::time::timeout(Duration::from_secs(2), tokio::net::TcpStream::connect((address, ssh_port(address)))).await {
+        Err(_) => return Err(LinkError::NoAnswer("no answer in 2 seconds".to_string())),
+        Ok(r) => r.map_err(|e| LinkError::NoAnswer(e.to_string()))?,
+    };
+    login_over(client::connect_stream(config_for(quiet), stream, Accept), password).await
+}
+
+fn config_for(quiet: u64) -> Arc<client::Config> {
+    Arc::new(client::Config { inactivity_timeout: Some(Duration::from_secs(quiet)), preferred: preferred(), ..Default::default() })
+}
+
+async fn login_over(connect: impl std::future::Future<Output = Result<Session, russh::Error>>, password: &str) -> Result<Session, LinkError> {
     // 30 s: the last Logitech firmware's dropbear 0.49 waits about 9 s before its first line,
     // then the old key exchange is slow on the radio's processor
     let mut session = match tokio::time::timeout(Duration::from_secs(30), connect).await {
@@ -441,6 +461,7 @@ async fn read_first(session: &Session) -> Result<Identity, LinkError> {
         return Err(LinkError::Other("the radio's answer was incomplete".to_string()));
     }
     read_states(session, &mut id, false).await;
+    id.third_party = third_party::read_state(session).await;
     id.states_unread = STATE_SCRIPTS.read().unwrap().iter().any(|s| s.2);
     // the same thing under its older name: something is still to be read
     id.kernel_unread = id.states_unread;

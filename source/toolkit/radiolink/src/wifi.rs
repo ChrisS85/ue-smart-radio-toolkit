@@ -3,9 +3,6 @@ use crate::{close, exec, login, read_first, read_identity, read_kernel_volume, I
 use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
 
-/// Where a package goes on the radio: the RAM disk, gone at the next reboot and removed by the Toolkit before that.
-pub(crate) const DIR: &str = "/tmp/uesr_toolkit";
-
 /// The first line of a version file ("package 2.2.1.376_hf (the custom ...)") as the bare number.
 pub fn short_version(line: &str) -> String {
     line.trim_start_matches("package ").split_whitespace().next().unwrap_or("").to_string()
@@ -26,7 +23,7 @@ pub(crate) async fn same_radio(session: &Session, expected: &Identity) -> Result
 
 /// True while an installer started by the Toolkit still runs on the radio.
 pub(crate) async fn still_running(session: &Session) -> Result<bool, LinkError> {
-    let (_, out) = exec(session, &format!("[ -s {DIR}/pid ] && [ ! -s {DIR}/rc ] && kill -0 `cat {DIR}/pid` 2>/dev/null && echo yes"), None, 20, &|_| false).await?;
+    let (_, out) = exec(session, &crate::apps::running(""), None, 20, &|_| false).await?;
     Ok(text(&out) == "yes")
 }
 

@@ -1,7 +1,8 @@
-// restore.rs - radiolink's Restore: puts a full backup back on the radio it was taken from, while the radio runs. The parts are the firmware (the kernel and system volumes), the settings (/mnt/storage) and the apps (/mnt/sbdata); all three by default, each may be left out. A firmware volume that differs is written to a new volume, read back and switched in by one rename, one volume at a time; the backup firmware, the boot loader and volumes the backup does not have are never touched. What the radio has in the two stores is first copied to this PC. Then the radio restarts and is compared with the backup.
+// restore.rs - radiolink's Restore: puts a full backup back on the radio it was taken from, while the radio runs. The parts are the firmware (the kernel and system volumes), the settings (/mnt/storage) and the apps (/mnt/sbdata); all three by default, each may be left out. A firmware volume that differs is written to a new volume, read back and switched in by one rename, one volume at a time; the previous kernel a kernel package kept (kernel_prev) makes room for them; the backup firmware, the boot loader and volumes the backup does not have are never touched. What the radio has in the two stores is first copied to this PC. Then the radio restarts and is compared with the backup.
 use crate::apps::{Radio, SshRadio};
 use crate::backup::{md5_of, read_item, sum_command, text, verify, volume_command, Item, Watch, READ_SECONDS};
 use crate::{close, Identity, LinkError};
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::Ipv4Addr;
 use std::path::Path;
@@ -12,8 +13,13 @@ use board::{with_ticks, Board};
 /// The usable bytes of one flash block, as UBI counts them on these radios.
 pub const LEB: u64 = 129024;
 const UBI: &str = "/usr/sbin";
+/// How long to wait before a volume that could not be removed is tried again.
+const TRY_AGAIN: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 0 } else { 3 });
 /// The firmware volumes Restore puts back, in this order (the kernel is not in use while the radio runs, the system is).
 const FIRMWARE: [&str; 2] = ["kernel", "cramfs"];
+/// The previous kernel, kept by the kernel package. With a checked backup at hand it is not needed, and a Restore of the
+/// firmware removes it for its room.
+const KEPT: &str = "kernel_prev";
 /// The two stores: the part, where it is mounted, its tar file in the backup.
 const STORES: [(&str, &str, &str); 2] = [("settings", "/mnt/storage", "files/storage.tar"), ("apps", "/mnt/sbdata", "files/sbdata.tar")];
 
@@ -108,6 +114,13 @@ fn rmvol_command(name: &str) -> String {
     format!("{UBI}/ubirmvol /dev/ubi0 -N {name}")
 }
 
+/// After the firmware was changed the apps volume is there but not mounted: the apps' start leaves it alone until the
+/// apps are installed again. It is mounted for the Restore, only on firmware whose own driver may do that (the sign the
+/// apps' start looks for too; as firmware::clean_command does).
+const MOUNT_APPS: &str = "[ -d /sys/class/bdi/ubifs_0_2 ] && mkdir -p /mnt/sbdata && mount -t ubifs ubi0:sbdata /mnt/sbdata";
+/// Lets go of it again when the Restore ended without its restart.
+const UNMOUNT_APPS: &str = "sync; umount /mnt/sbdata";
+
 fn list_command(mount: &str) -> String {
     format!("cd {mount} && find . ! -type d")
 }
@@ -159,18 +172,39 @@ async fn volume_md5<R: Radio>(radio: &mut R, n: &str) -> Result<String, String> 
     text(out.as_bytes()).lines().last().and_then(|l| l.strip_prefix("md5=")).map(str::to_string).ok_or_else(|| format!("the radio could not read its volume {n}"))
 }
 
+/// The volumes of Restore's own: a new one while it is written, and the one it replaced.
+pub(crate) const LEFTOVERS: [&str; 4] = ["kernel_rst", "kernel_was", "cramfs_rst", "cramfs_was"];
+
 /// Removes what an interrupted Restore left (an unfinished new volume) and the volumes it set aside; a set-aside system
-/// volume still in use stays until the radio has restarted.
-async fn tidy<R: Radio>(radio: &mut R) -> Result<(), String> {
-    let s = state(radio).await?;
-    for name in FIRMWARE {
-        for leftover in [format!("{name}_rst"), format!("{name}_was")] {
-            if s.vols.contains_key(&leftover) {
-                run(radio, &rmvol_command(&leftover), None, 120).await?;
+/// volume still in use stays until the radio has restarted. What is still there is tried again, `tries` times in all.
+async fn tidy<R: Radio>(radio: &mut R, tries: u32) -> Result<(), String> {
+    for n in 1..=tries {
+        let s = state(radio).await?;
+        let mut failed = false;
+        for leftover in LEFTOVERS {
+            if s.vols.contains_key(leftover) {
+                failed |= !run(radio, &rmvol_command(leftover), None, 120).await?.0;
             }
+        }
+        if !failed {
+            break;
+        }
+        if n < tries {
+            tokio::time::sleep(TRY_AGAIN).await;
         }
     }
     Ok(())
+}
+
+/// The same in one command, before an install: a Restore that lost the radio around its restart leaves the replaced
+/// system on the flash, and its room is missing then. So does a firmware update that was cut off (`_upg`, up to 17 MB):
+/// it goes when nothing has worked on the flash for a few seconds, looked at three times. The flash refuses to remove a
+/// volume that is in use, also one that an update is writing.
+pub(crate) fn clear_command(root: &str) -> String {
+    format!("for d in {root}/sys/class/ubi/ubi0_*; do case \"`cat $d/name 2>/dev/null`\" in {}) {UBI}/ubirmvol /dev/ubi0 -n ${{d##*_}} ;; esac; done >/dev/null 2>&1; \
+         if cat {root}/sys/class/ubi/ubi0_*/name 2>/dev/null | grep -q -E '^(kernel|cramfs)_upg$'; then \
+         n=0; while [ $n -lt 3 ] && ! ps | grep -q -E '[u]biupdatevol|[u]bimkvol|[u]birename|[m]d5sum'; do n=$((n+1)); sleep 3; done; \
+         [ $n -lt 3 ] || for d in {root}/sys/class/ubi/ubi0_*; do case \"`cat $d/name 2>/dev/null`\" in kernel_upg|cramfs_upg) {UBI}/ubirmvol /dev/ubi0 -n ${{d##*_}} ;; esac; done >/dev/null 2>&1; fi; true", LEFTOVERS.join("|"))
 }
 
 /// The files of one store as the radio has them: path -> md5.
@@ -193,10 +227,16 @@ fn table(backup: &Path) -> Result<BTreeMap<String, (u64, String)>, String> {
 /// sent, and how far along the whole is (0 to 1). Returns what was done, in plain words.
 pub async fn restore_on<R: Radio>(radio: &mut R, backup: &Path, hardware: &str, parts: Parts, pc: &Path, step: &dyn Fn(&str, f32)) -> Result<String, String> {
     let board = Board::new(step);
-    with_ticks(restore_told(radio, backup, hardware, parts, pc, &board), &|| board.tell()).await
+    let mounted = Cell::new(false);
+    let result = with_ticks(restore_told(radio, backup, hardware, parts, pc, &board, &mounted), &|| board.tell()).await;
+    if mounted.get() {
+        // (a lost connection leaves it mounted: the next Restore or the radio's restart finds it as it is)
+        let _ = run(radio, UNMOUNT_APPS, None, 60).await;
+    }
+    result
 }
 
-async fn restore_told<R: Radio>(radio: &mut R, backup: &Path, hardware: &str, parts: Parts, pc: &Path, board: &Board<'_>) -> Result<String, String> {
+async fn restore_told<R: Radio>(radio: &mut R, backup: &Path, hardware: &str, parts: Parts, pc: &Path, board: &Board<'_>, mounted: &Cell<bool>) -> Result<String, String> {
     if !(parts.firmware || parts.settings || parts.apps) {
         return Err("nothing was chosen to put back".to_string());
     }
@@ -213,35 +253,49 @@ async fn restore_told<R: Radio>(radio: &mut R, backup: &Path, hardware: &str, pa
 
     // 2. the radio: not in the middle of an update; firmware to fit the settings and apps
     board.step("Looking at the radio.");
-    let s = state(radio).await?;
+    let mut s = state(radio).await?;
+    if s.vols.contains_key("kernel_upg") || s.vols.contains_key("cramfs_upg") {
+        // under way, or cut off some time ago: only that one goes
+        run(radio, &clear_command(""), None, 120).await?;
+        s = state(radio).await?;
+    }
     if s.vols.contains_key("kernel_upg") || s.vols.contains_key("cramfs_upg") {
         return Err("a firmware update is under way on the radio. Let it finish first. Nothing was changed".to_string());
     }
     if !parts.firmware && s.firmware != summary.firmware {
         return Err(format!("the radio has firmware {} and the backup was made on {}. Put the firmware back too, or the settings and apps may not fit it. Nothing was changed", s.firmware, summary.firmware));
     }
+    if parts.apps && s.vols.contains_key("sbdata") && !s.mounted.iter().any(|m| m == "/mnt/sbdata") {
+        mounted.set(run(radio, MOUNT_APPS, None, 60).await?.0);
+        s = state(radio).await?;
+    }
     for (part, mount, _) in STORES {
         if parts.wants(part) && !s.mounted.iter().any(|m| m == mount) {
             return Err(format!("the radio's {part} store is not there. Nothing was changed"));
         }
     }
-    tidy(radio).await?;
+    tidy(radio, 1).await?;
     let s = state(radio).await?;
 
-    // 3. which firmware volumes differ, and room for each
+    // 3. which firmware volumes differ, and room for each: the free blocks and those of the previous kernel, which is
+    // removed in step 5; the kernel in use gives its own back once the new one is in its place
+    let mut room = s.avail + s.vols.get(KEPT).map(|(_, bytes)| bytes.div_ceil(LEB)).unwrap_or(0);
     let mut firmware: Vec<(String, String, u64, String)> = Vec::new(); // name, backup file, bytes, md5
     if parts.firmware {
         for name in FIRMWARE {
             let file = vol_file(name).ok_or(format!("this backup has no {name} volume. Nothing was changed"))?;
             let (bytes, md5) = files[&file].clone();
-            let (n, _) = s.vols.get(name).cloned().ok_or(format!("the radio has no volume named {name}. Nothing was changed"))?;
+            let (n, old) = s.vols.get(name).cloned().ok_or(format!("the radio has no volume named {name}. Nothing was changed"))?;
             board.step(&format!("Comparing the radio's {} with the backup.", if name == "kernel" { "kernel" } else { "system" }));
             if volume_md5(radio, &n).await? == md5 {
                 continue;
             }
             let need = bytes.div_ceil(LEB);
-            if need > s.avail {
-                return Err(format!("the radio's flash has room for {} blocks, and its {} needs {} to be written beside the one it runs. Nothing was changed", s.avail, if name == "kernel" { "kernel" } else { "system" }, need));
+            if need > room {
+                return Err(format!("the radio's flash has room for {} blocks, and its {} needs {} to be written beside the one it runs. Nothing was changed", room, if name == "kernel" { "kernel" } else { "system" }, need));
+            }
+            if name == "kernel" {
+                room = room - need + old.div_ceil(LEB);
             }
             firmware.push((name.to_string(), file, bytes, md5));
         }
@@ -283,6 +337,9 @@ async fn restore_told<R: Radio>(radio: &mut R, backup: &Path, hardware: &str, pa
 
     // 5. the firmware volumes, one at a time
     let mut said = Vec::new();
+    if parts.firmware && s.vols.contains_key(KEPT) {
+        run(radio, &rmvol_command(KEPT), None, 120).await?;
+    }
     for (name, file, bytes, md5) in &firmware {
         let words = if name == "kernel" { "kernel" } else { "system" };
         number += 1;
@@ -341,8 +398,9 @@ async fn restore_told<R: Radio>(radio: &mut R, backup: &Path, hardware: &str, pa
     // 7. restart, the system set aside removed, then compared with the backup
     board.restarts();
     radio.restart(&|words, _| board.step(words)).await.map_err(|e| format!("the radio did not come back after its restart ({e}). Everything was put back before the restart; search again"))?;
+    mounted.set(false);
     board.restarted();
-    tidy(radio).await?;
+    tidy(radio, 3).await?;
     board.step("Comparing the radio with the backup.");
     let s = state(radio).await?;
     let mut differ = Vec::new();

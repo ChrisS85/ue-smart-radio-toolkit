@@ -170,6 +170,8 @@ async fn prepare<R: Radio>(radio: &mut R, job: &Job<'_>, step: &dyn Fn(&str, f32
     // the copy, and the same again to spare for the installer's own work; /tmp is a RAM disk, df says nothing useful
     // for it, so the memory itself is read ("Cached" holds the RAM disk)
     let need_kb = (first.iter().map(|f| f.bytes.len()).sum::<usize>() * 2 / 1024) as u64;
+    // what an earlier try left there first: it would be missing in the measure
+    must(radio, &format!("rm -rf {t}"), None, 30, "Making a folder in the radio's memory").await?;
     let out = must(radio, "awk '/^(MemFree|Buffers):/ { k += $2 } END { print k }' /proc/meminfo", None, 20, "Reading the free memory").await?;
     match text(&out).parse::<u64>() {
         Ok(free) if free >= need_kb => {}
@@ -184,11 +186,21 @@ async fn prepare<R: Radio>(radio: &mut R, job: &Job<'_>, step: &dyn Fn(&str, f32
 /// Runs the job on `radio` to its end; `pc` is the folder on this PC for the copies of what the installer removed or
 /// replaced (one folder per round when the installer asks for a restart in between).
 pub async fn run_on<R: Radio>(radio: &mut R, job: &Job<'_>, pc: &Path, step: &dyn Fn(&str, f32)) -> Result<Report, Failure> {
-    let t = format!("{}{TMP}", radio.root());
     if still_running(radio).await? {
         return Err(Failure::Other("An installer from before is still running on this radio. Wait a minute and try again.".to_string()));
     }
+    let result = run_told(radio, job, pc, step).await;
+    // the package's copy in the radio's memory goes however it ended, but for an installer that may still be at work
+    if result.is_err() && matches!(still_running(radio).await, Ok(false)) {
+        let _ = radio.exec(&format!("rm -rf {}{TMP}", radio.root()), None, 30, &|_| false).await;
+    }
+    result
+}
+
+async fn run_told<R: Radio>(radio: &mut R, job: &Job<'_>, pc: &Path, step: &dyn Fn(&str, f32)) -> Result<Report, Failure> {
+    let t = format!("{}{TMP}", radio.root());
     wait_settled(radio, 0.03, step).await?;
+    let _ = radio.exec(&crate::restore::clear_command(&radio.root()), None, 120, &|_| false).await?;
     let (mut folder, mut command) = prepare(radio, job, step).await?;
     let mut sent: Vec<String> = Vec::new();
     let mut restarts = 0;

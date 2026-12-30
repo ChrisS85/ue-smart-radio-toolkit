@@ -123,10 +123,10 @@ impl Flash {
     }
 
     /// Whether the radio's updater removes this volume before it makes its own: the firmware the radio did not start
-    /// from, and what an update that failed left.
+    /// from, and what an update that failed left. What a Restore left is removed by the Toolkit before the update.
     fn replaced(&self, name: &str) -> bool {
         let second = if self.started_from == "cramfs_bak" { ["kernel", "cramfs"] } else { ["kernel_bak", "cramfs_bak"] };
-        second.contains(&name) || ["kernel_upg", "cramfs_upg"].contains(&name)
+        second.contains(&name) || ["kernel_upg", "cramfs_upg"].contains(&name) || crate::restore::LEFTOVERS.contains(&name)
     }
 
     /// The numbers the new firmware's two volumes get: the lowest that are free then, as the radio's kernel gives them.
@@ -141,15 +141,20 @@ impl Flash {
 
 pub(crate) struct Member {
     pub(crate) name: String,
-    method: usize,
+    pub(crate) method: usize,
     crc: u32,
     packed: usize,
-    size: usize,
+    pub(crate) size: usize,
     /// Where the member's local header begins: the order of the members in the file.
     pub(crate) at: usize,
+    /// For the packages of other makers (third_party.rs): the general flags, the file attributes as the zip's maker wrote
+    /// them (a link shows only there), the extra field (sizes in the 64-bit form).
+    pub(crate) flags: usize,
+    pub(crate) attributes: usize,
+    pub(crate) extra: Vec<u8>,
 }
 
-fn le(data: &[u8], at: usize, bytes: usize) -> Option<usize> {
+pub(crate) fn le(data: &[u8], at: usize, bytes: usize) -> Option<usize> {
     let part = data.get(at..at + bytes)?;
     Some(part.iter().rev().fold(0usize, |v, b| (v << 8) | *b as usize))
 }
@@ -172,6 +177,9 @@ pub(crate) fn members(data: &[u8]) -> Option<Vec<Member>> {
             packed: le(data, at + 20, 4)?,
             size: le(data, at + 24, 4)?,
             at: le(data, at + 42, 4)?,
+            flags: le(data, at + 8, 2)?,
+            attributes: le(data, at + 38, 4)?,
+            extra: data.get(at + 46 + name_len..at + 46 + name_len + extra_len).unwrap_or_default().to_vec(),
         });
         at += 46 + name_len + extra_len + comment_len;
     }
@@ -609,6 +617,8 @@ async fn send_async(address: Ipv4Addr, password: &str, expected: &Identity, imag
     if now.hardware_address.is_empty() || now.hardware_address != expected.hardware_address {
         return Err("Another radio answers at this address now. Search again.".to_string());
     }
+    // what a Restore left on the flash goes first: the radio's updater needs the room (Flash::replaced counts it as free)
+    exec(&session, &crate::restore::clear_command(""), None, 120, &|_| false).await.map_err(plain)?;
     // an earlier file goes first; then the room is read
     let (code, out) = exec(&session, &ready_command(""), None, 30, &|_| false).await.map_err(plain)?;
     if code == Some(3) {
@@ -709,6 +719,10 @@ pub fn watch_served(address: Ipv4Addr, password: &str, hardware: &str, before: &
             let Some(poll) = poll_of(&String::from_utf8_lossy(&out)).filter(|p| p.hw.eq_ignore_ascii_case(hardware)) else { continue };
             if contact.back() {
                 tell(Watched::Installing);
+            }
+            if first.is_none() && since.is_none() {
+                // before the radio has the file: what a Restore left on the flash goes, as in `send`
+                let _ = exec(s, &crate::restore::clear_command(""), None, 120, &|_| false).await;
             }
             let first = first.get_or_insert_with(|| poll.clone());
             let result = if installed(before, version, Some(&first.boot), &poll) {
@@ -878,6 +892,7 @@ async fn install_async(address: Ipv4Addr, password: &str, expected: &Identity, i
     if now.hardware_address.is_empty() || now.hardware_address != expected.hardware_address {
         return Err("Another radio answers at this address now. Search again.".to_string());
     }
+    let _ = exec(&session, &crate::restore::clear_command(""), None, 120, &|_| false).await.map_err(plain)?;
     let look = "cat /proc/cmdline; echo '#ubi'; /usr/sbin/ubinfo /dev/ubi0 -a";
     let (_, out) = exec(&session, look, None, 30, &|_| false).await.map_err(plain)?;
     close(session).await;
@@ -1025,6 +1040,8 @@ mod tests {
         assert_eq!(numbers(seen), [6, 10]);
         assert_eq!(image_of(1, 1).room_on(&flash(seen, "")).unwrap_err(), "The radio contains too many flash partitions for a firmware update. Nothing was changed.");
         assert_eq!(numbers(&seen.replace("_bak", "_upg")), [6, 10]);
+        // what a Restore left goes before the update too
+        assert_eq!(numbers(&seen.replace("kernel_bak", "kernel_rst").replace("cramfs_bak", "cramfs_was")), [6, 10]);
         // a device file for that number, however it came there, is all the updater needs
         assert!(fits(&flash(seen, "mtd_files=0 1 2 3 4 5 6 7 8 9 10")));
         // a gap is filled first; many partitions with gaps low down are no obstacle

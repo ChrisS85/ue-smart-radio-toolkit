@@ -48,6 +48,11 @@ pub trait Radio {
     }
     /// Connects again after a lost connection.
     async fn reconnect(&mut self) -> Result<(), LinkError>;
+    /// Connects as soon as the radio answers, trying for `seconds`, and reads nothing: for commands that look at the
+    /// radio's address themselves. A connection that is there is kept.
+    async fn soon(&mut self, _seconds: u64) -> Result<(), LinkError> {
+        self.reconnect().await
+    }
     /// Restarts the radio and waits until it answers again.
     async fn restart(&mut self, step: &dyn Fn(&str, f32)) -> Result<(), LinkError>;
 }
@@ -106,10 +111,20 @@ pub(crate) async fn must<R: Radio>(radio: &mut R, command: &str, input: Option<&
     Ok(out)
 }
 
+/// The shell's question whether something the Toolkit started still runs on a radio, answered with "yes": an installer, or a
+/// command for the 3rd party packages (third_party\radio.sh, working, asks the same).
+pub(crate) fn running(root: &str) -> String {
+    let p = format!("{root}/tmp/uesr_3rd.pid");
+    format!(
+        "{{ [ -s {root}{TMP}/pid ] && [ ! -s {root}{TMP}/rc ] && kill -0 `cat {root}{TMP}/pid` 2>/dev/null; }} || \
+         {{ [ -s {p} ] && read o g t < {p} && kill -0 $o 2>/dev/null && tr '\\0' ' ' < /proc/$o/cmdline | grep -q uesr-3rd && \
+         [ $((`cut -d. -f1 {root}/proc/uptime` - ${{t:-0}})) -lt 900 ]; }} && echo yes"
+    )
+}
+
 /// True while an installer the Toolkit started still runs.
 pub(crate) async fn still_running<R: Radio>(radio: &mut R) -> Result<bool, Failure> {
-    let t = format!("{}{TMP}", radio.root());
-    let (_, out) = radio.exec(&format!("[ -s {t}/pid ] && [ ! -s {t}/rc ] && kill -0 `cat {t}/pid` 2>/dev/null && echo yes"), None, 20, &|_| false).await?;
+    let (_, out) = radio.exec(&running(&radio.root()), None, 20, &|_| false).await?;
     Ok(text(&out) == "yes")
 }
 
@@ -244,7 +259,7 @@ pub(crate) fn stopped(lines: &[String]) -> Failure {
 /// How long a radio must have been up before an installer works on it. In a start's first 75 seconds or so, a login
 /// and heavy work can make the radio restart itself (measured on a radio; the restore script refuses its first
 /// 90 s for the same reason), and the installers refuse before 90 s; 95 leaves a margin.
-const SETTLED: u64 = 95;
+pub(crate) const SETTLED: u64 = 95;
 
 /// Waits until the radio's start-up is over (otherwise the installer's refusal would be shown and the user would have to
 /// press again). Reads the radio's uptime and counts down the rest, again after each wait in case the radio restarted.
@@ -261,6 +276,10 @@ pub(crate) async fn wait_settled<R: Radio>(radio: &mut R, part: f32, step: &dyn 
         }
         for left in (1..=SETTLED - up).rev() {
             step(&format!("The radio just started. Waiting {} seconds.", left), part);
+            // a connection on which nothing is sent is given up after its `quiet` seconds
+            if left % 10 == 0 {
+                radio.exec("echo", None, 20, &|_| false).await?;
+            }
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
     }
@@ -307,6 +326,18 @@ impl Radio for SshRadio {
         let now = crate::wifi::same_radio(&s, &self.expected).await?;
         self.expected = now;
         self.session = Some(s);
+        Ok(())
+    }
+
+    async fn soon(&mut self, seconds: u64) -> Result<(), LinkError> {
+        let begin = Instant::now();
+        while self.session.is_none() {
+            match crate::login_soon(self.address, &self.password, self.quiet).await {
+                Ok(s) => self.session = Some(s),
+                Err(e) if matches!(e, LinkError::WrongPassword) || begin.elapsed() >= Duration::from_secs(seconds) => return Err(e),
+                Err(_) => tokio::time::sleep(Duration::from_millis(300)).await,
+            }
+        }
         Ok(())
     }
 

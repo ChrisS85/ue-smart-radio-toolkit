@@ -315,6 +315,8 @@ fn install_and_remove_on_fake_radios() {
         Err(Failure::Stopped(why)) => assert!(why.contains("2 bad blocks"), "{why}"),
         other => panic!("bad blocks not accepted: {:?}", other.map(|r| r.lines)),
     }
+    // the package's copy in the radio's memory is gone after a refusal
+    assert!(!s.holds("k", &format!("[ -e {r}{TMP} ]")), "bad blocks: the copy in the memory stayed");
     let mut f = Fake { server: &mut s, name: "k".into(), root: r.clone(), lose: 0, corrupt_pull: false, restarts: 0, idle: false, settling: false };
     on(install_on(&mut f, pkg, &pc.join("k2"), true, &quiet)).unwrap_or_else(|e| panic!("bad blocks accepted: {e}"));
     assert!(s.holds("k", &laid(&r)) && s.holds("k", &vol5(&r)), "bad blocks accepted: the apps are not running");
@@ -379,6 +381,8 @@ fn install_and_remove_on_fake_radios() {
     }
     assert_eq!(f.restarts, 0);
     assert!(!s.holds("o", &home(&r)) && !s.holds("o", &format!("grep -q ubimkvol {r}/test/calls")), "7.7.3: something was changed");
+    // the package's copy in the radio's memory is gone after a refusal too
+    assert!(!s.holds("o", &format!("[ -e {r}{TMP} ]")), "7.7.3: the copy in the memory stayed");
 
     // (5) the connection lost three times while the installer runs
     let r = s.make("stock", "l");

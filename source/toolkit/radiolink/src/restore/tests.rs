@@ -20,6 +20,16 @@ struct Fake {
     restarts: usize,
     /// The writable layer is mounted at STORE_DIR (the second mount); a restart lets go of it.
     store_open: bool,
+    /// So many times a volume is refused to be removed, though nothing uses it.
+    refuse_rmvol: usize,
+    /// The radio does not come back after its next restart (it does start).
+    away: bool,
+    /// A firmware update is writing its volumes.
+    updating: bool,
+    /// The apps volume is there and not mounted, as after another firmware; a restart with the backup's firmware mounts it.
+    apps_off: bool,
+    /// The firmware cannot mount it.
+    no_mount: bool,
 }
 
 fn blocks(n: usize) -> u64 {
@@ -99,7 +109,7 @@ impl Fake {
             for (i, (n, d)) in &self.vols {
                 s.push_str(&format!("vol {i} {n} {}\n", d.len()));
             }
-            for m in self.stores.keys().filter(|m| m.as_str() != STORE_DIR) {
+            for m in self.stores.keys().filter(|m| m.as_str() != STORE_DIR && !(self.apps_off && m.as_str() == "/mnt/sbdata")) {
                 s.push_str(&format!("mounted {m}\n"));
             }
             s.push_str(&format!("firmware={}\n", self.firmware));
@@ -115,6 +125,17 @@ impl Fake {
                 return Ok((Some(0), self.vols[&i].1.clone()));
             }
         }
+        if command == MOUNT_APPS {
+            assert!(self.apps_off, "mounted twice");
+            self.apps_off = self.no_mount;
+            return Ok((Some(self.no_mount as u32), Vec::new()));
+        }
+        if command == UNMOUNT_APPS {
+            assert!(!self.apps_off, "unmounted twice");
+            self.apps_off = true;
+            return ok(String::new());
+        }
+        assert!(!(self.apps_off && command.contains("/mnt/sbdata")), "the apps volume is not mounted: {command}");
         if command == crate::backup::open_store_command() {
             self.store_open = true;
             return ok(String::new());
@@ -187,8 +208,18 @@ impl Fake {
             if id == self.running_cramfs {
                 return Ok((Some(1), b"Device or resource busy".to_vec()));
             }
+            if self.refuse_rmvol > 0 && self.restarts > 0 {
+                self.refuse_rmvol -= 1;
+                return Ok((Some(1), b"Device or resource busy".to_vec()));
+            }
             self.vols.remove(&id);
             self.change()?;
+            return ok(String::new());
+        }
+        if command == clear_command("") {
+            if !self.updating {
+                self.vols.retain(|_, (n, _)| !n.ends_with("_upg"));
+            }
             return ok(String::new());
         }
         panic!("a command the fake radio does not know: {command}");
@@ -213,6 +244,10 @@ impl Radio for Fake {
         self.running_cramfs = self.id("cramfs").unwrap();
         self.restarts += 1;
         self.store_open = false;
+        self.apps_off = false;
+        if std::mem::take(&mut self.away) {
+            return Err(LinkError::Other("no answer".to_string()));
+        }
         // the radio writes its log again as it starts
         if let Some(s) = self.stores.get_mut(STORE_DIR) {
             if s.contains_key("var/log") {
@@ -243,7 +278,7 @@ fn backed_up() -> Fake {
     stores.insert("/mnt/storage".to_string(), storage.clone());
     stores.insert(STORE_DIR.to_string(), storage);
     stores.insert("/mnt/sbdata".to_string(), sbdata);
-    Fake { vols, capacity: 60, running_cramfs: 1, stores, firmware: FW.to_string(), cut_at: None, changes: 0, lost: false, restarts: 0, store_open: false }
+    Fake { vols, capacity: 60, running_cramfs: 1, stores, firmware: FW.to_string(), cut_at: None, changes: 0, lost: false, restarts: 0, store_open: false, refuse_rmvol: 0, away: false, updating: false, apps_off: false, no_mount: false }
 }
 
 fn work(name: &str) -> PathBuf {
@@ -295,14 +330,14 @@ fn go(radio: &mut Fake, backup: &Path, parts: Parts, pc: &Path) -> Result<String
     runtime.block_on(restore_on(radio, backup, HW, parts, pc, &|_, _| {}))
 }
 
-/// The radio holds what the backup holds: the kernel, the system, both stores (the log aside); the backup firmware and
-/// the volume the backup does not have untouched; nothing of Restore's own left.
+/// The radio holds what the backup holds: the kernel, the system, both stores (the log aside); the backup firmware
+/// untouched; the previous kernel gone; nothing of Restore's own left.
 fn same_as(radio: &Fake, was: &Fake) {
     assert_eq!(radio.vol("kernel"), was.vol("kernel"));
     assert_eq!(radio.vol("cramfs"), was.vol("cramfs"));
     assert_eq!(radio.vol("kernel_bak"), was.vol("kernel_bak"));
     assert_eq!(radio.vol("cramfs_bak"), was.vol("cramfs_bak"));
-    assert_eq!(radio.names(), ["cramfs", "cramfs_bak", "kernel", "kernel_bak", "kernel_prev", "sbdata", "ubifs"]);
+    assert_eq!(radio.names(), ["cramfs", "cramfs_bak", "kernel", "kernel_bak", "sbdata", "ubifs"]);
     let mut storage = radio.stores[STORE_DIR].clone();
     storage.insert("var/log".to_string(), b"log".to_vec());
     assert_eq!(storage, was.stores[STORE_DIR]);
@@ -405,6 +440,79 @@ fn a_cut_at_any_change_is_finished_by_pressing_again() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The replaced system is gone after the restart also when the flash refuses twice, and a Restore that lost the radio at
+/// its restart leaves it: the command that runs before an install names it, and nothing else on the flash.
+#[test]
+fn the_replaced_system_does_not_stay() {
+    let dir = work("stays");
+    let was = backed_up();
+    let backup = write_backup(&was, &dir, HW);
+    let mut radio = changed_since(&was);
+    radio.refuse_rmvol = 2;
+    go(&mut radio, &backup, Parts::ALL, &dir.join("one")).unwrap();
+    assert_eq!(radio.refuse_rmvol, 0);
+    same_as(&radio, &was);
+    let mut radio = changed_since(&was);
+    radio.away = true;
+    let why = go(&mut radio, &backup, Parts::ALL, &dir.join("two")).unwrap_err();
+    assert!(why.contains("did not come back after its restart"), "{why}");
+    let left: Vec<String> = radio.names().into_iter().filter(|n| LEFTOVERS.contains(&n.as_str())).collect();
+    assert_eq!(left, ["cramfs_was"]);
+    assert!(was.names().iter().all(|n| !LEFTOVERS.contains(&n.as_str())));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A firmware update that was cut off does not keep a Restore from running; one that is under way does.
+#[test]
+fn a_cut_off_firmware_update_goes_first() {
+    let dir = work("upg");
+    let was = backed_up();
+    let backup = write_backup(&was, &dir, HW);
+    for updating in [false, true] {
+        let mut radio = changed_since(&was);
+        radio.vols.insert(7, ("kernel_upg".to_string(), vec![7u8; LEB as usize]));
+        radio.vols.insert(8, ("cramfs_upg".to_string(), vec![7u8; 2 * LEB as usize]));
+        radio.updating = updating;
+        let end = go(&mut radio, &backup, Parts::ALL, &dir.join(format!("{updating}")));
+        if updating {
+            assert!(end.unwrap_err().contains("a firmware update is under way"));
+            assert_eq!(radio.changes, 0);
+        } else {
+            end.unwrap();
+            same_as(&radio, &was);
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The command itself, run by a shell on a made-up flash: Restore's own volumes are removed, by their numbers, no other;
+/// those of a cut-off update when nothing works on the flash.
+#[cfg(unix)]
+#[test]
+fn an_install_removes_what_a_restore_left() {
+    let dir = work("clear");
+    for (n, name) in ["kernel", "cramfs", "ubifs", "cramfs_was", "kernel_bak", "cramfs_bak", "sbdata", "kernel_prev", "my_was", "kernel_rst", "cramfs_rst_2", "kernel_upg", "cramfs_upg"].iter().enumerate() {
+        let d = dir.join(format!("sys/class/ubi/ubi0_{n}"));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("name"), format!("{name}\n")).unwrap();
+    }
+    let calls = dir.join("calls");
+    let stub = dir.join("ubirmvol");
+    std::fs::write(&stub, format!("echo \"$*\" >> {}\n", calls.display())).unwrap();
+    let command = clear_command(&dir.display().to_string());
+    assert!(command.contains("/usr/sbin/ubirmvol"));
+    // "ps" shows an update at work, then none
+    let ps = dir.join("ps");
+    let command = command.replace("/usr/sbin/ubirmvol", &format!("sh {}", stub.display())).replace("! ps |", &format!("! cat {} |", ps.display())).replace("sleep 3", "sleep 0");
+    for (seen, removed) in [("  812 root  2100 S /usr/sbin/ubiupdatevol /dev/ubi/cramfs_upg/vol -s 14 -\n", ""), ("  812 root  2100 S /usr/bin/jive\n", "/dev/ubi0 -n 11\n/dev/ubi0 -n 12\n")] {
+        std::fs::write(&ps, seen).unwrap();
+        let _ = std::fs::remove_file(&calls);
+        assert!(std::process::Command::new("sh").arg("-c").arg(&command).status().unwrap().success());
+        assert_eq!(std::fs::read_to_string(&calls).unwrap(), format!("/dev/ubi0 -n 3\n/dev/ubi0 -n 9\n{removed}"));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn another_radios_backup_is_refused() {
     let dir = work("other");
@@ -436,11 +544,69 @@ fn no_room_on_the_flash_changes_nothing() {
     let was = backed_up();
     let backup = write_backup(&was, &dir, HW);
     let mut radio = changed_since(&was);
-    // the volumes take 40 blocks; 8 left: the kernel (3) would fit, the system (10) does not
-    radio.capacity = 48;
+    // the volumes take 40 blocks; 6 left and 3 of the previous kernel: the kernel (3) would fit, the system (10) does not
+    radio.capacity = 46;
     let why = go(&mut radio, &backup, Parts::ALL, &dir.join("pc")).unwrap_err();
-    assert!(why.contains("room for 8 blocks") && why.contains("Nothing was changed"), "{why}");
+    assert!(why.contains("room for 9 blocks") && why.contains("Nothing was changed"), "{why}");
     assert_eq!(radio.changes, 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The previous kernel makes the room the system needs, also in the smallest room that is enough; it goes with every
+/// Restore of the firmware, and stays with one of the settings or apps alone.
+#[test]
+fn the_previous_kernel_makes_room() {
+    let dir = work("prev");
+    let was = backed_up();
+    let backup = write_backup(&was, &dir, HW);
+    // 7 blocks left and 3 of the previous kernel: the system needs 10
+    let mut radio = changed_since(&was);
+    radio.capacity = 47;
+    go(&mut radio, &backup, Parts::ALL, &dir.join("one")).unwrap();
+    same_as(&radio, &was);
+    // the firmware is the backup's already: nothing to write, and the previous kernel still goes
+    let mut radio = changed_since(&was);
+    radio.vols.get_mut(&0).unwrap().1 = was.vol("kernel");
+    radio.vols.get_mut(&1).unwrap().1 = was.vol("cramfs");
+    go(&mut radio, &backup, Parts { firmware: true, settings: false, apps: false }, &dir.join("two")).unwrap();
+    assert!(radio.id("kernel_prev").is_none());
+    let mut radio = changed_since(&was);
+    go(&mut radio, &backup, Parts { firmware: false, settings: true, apps: true }, &dir.join("three")).unwrap();
+    assert!(radio.id("kernel_prev").is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// After a change of the firmware the apps volume is not mounted: Restore mounts it, and lets go of it when it ends
+/// before the restart; a radio whose firmware cannot mount it is left as it is.
+#[test]
+fn an_apps_volume_not_mounted_is_mounted() {
+    let dir = work("mount");
+    let was = backed_up();
+    let backup = write_backup(&was, &dir, HW);
+    let mut radio = changed_since(&was);
+    radio.apps_off = true;
+    go(&mut radio, &backup, Parts::ALL, &dir.join("one")).unwrap();
+    same_as(&radio, &was);
+    assert!(!radio.apps_off);
+    // refused for the room: let go of again
+    let mut radio = changed_since(&was);
+    (radio.apps_off, radio.capacity) = (true, 46);
+    let why = go(&mut radio, &backup, Parts::ALL, &dir.join("two")).unwrap_err();
+    assert!(why.contains("Nothing was changed") && radio.apps_off, "{why}");
+    let mut radio = changed_since(&was);
+    (radio.apps_off, radio.no_mount) = (true, true);
+    let why = go(&mut radio, &backup, Parts::ALL, &dir.join("three")).unwrap_err();
+    assert!(why.contains("apps store is not there. Nothing was changed"), "{why}");
+    assert_eq!(radio.changes, 0);
+    // the settings and the firmware alone do not need it
+    go(&mut radio, &backup, Parts { firmware: true, settings: true, apps: false }, &dir.join("four")).unwrap();
+    // cut off in the middle, then again
+    let mut radio = changed_since(&was);
+    (radio.apps_off, radio.cut_at) = (true, Some(4));
+    go(&mut radio, &backup, Parts::ALL, &dir.join("five")).unwrap_err();
+    (radio.cut_at, radio.lost) = (None, false);
+    go(&mut radio, &backup, Parts::ALL, &dir.join("six")).unwrap();
+    same_as(&radio, &was);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

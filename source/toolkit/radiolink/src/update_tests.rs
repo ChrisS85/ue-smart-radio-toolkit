@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 
 /// The ports of the stand-in radios, by their addresses.
-static PORTS: Mutex<BTreeMap<Ipv4Addr, u16>> = Mutex::new(BTreeMap::new());
+pub static PORTS: Mutex<BTreeMap<Ipv4Addr, u16>> = Mutex::new(BTreeMap::new());
 
 pub fn ssh_port(address: Ipv4Addr) -> u16 {
     PORTS.lock().unwrap().get(&address).copied().unwrap_or(22)

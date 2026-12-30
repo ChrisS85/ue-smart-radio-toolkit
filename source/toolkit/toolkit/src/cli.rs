@@ -1,5 +1,7 @@
 // cli.rs - the Toolkit's command line: a command and its options start what the window's buttons start, through the same functions, and the terminal shows what the cards say
 use super::*;
+use others::{MarkLine, Tone};
+use radiolink::third_party::{self, Installed, Package};
 use std::io::Write;
 
 const HELP: &str = "\
@@ -15,8 +17,11 @@ Commands:
   install firmware           Install firmware. It is started on the radio.
   install kernel             Install a kernel.
   install apps               Install the apps.
+  install 3rd-party <name>   Install 3rd party packages by name,
+                             for example \"Night Light\" \"Sleep Sounds\".
   remove wifi                Remove the Wi-Fi update.
   remove apps                Remove the apps.
+  remove 3rd-party <name>    Remove 3rd party packages by name.
   restart                    Restart a radio.
 
 Options:
@@ -50,6 +55,9 @@ const USAGE: i32 = 2;
 const NO_RADIO: i32 = 3;
 const CONFIRM: i32 = 4;
 
+/// The packages of other makers, as the commands name them.
+const OTHERS: &str = "3rd-party";
+
 /// Why a command ended without being done: the exit code and what is said.
 type Stop = (i32, String);
 
@@ -66,6 +74,9 @@ enum Command {
     Restore,
     Install(Slot),
     Remove(Kind),
+    /// Packages of other makers, by `Args::names`.
+    InstallOthers,
+    RemoveOthers,
     Restart,
 }
 
@@ -82,6 +93,8 @@ struct Args {
     yes: bool,
     password: Option<String>,
     data: Option<PathBuf>,
+    /// The names behind "install 3rd-party" and "remove 3rd-party".
+    names: Vec<String>,
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
@@ -97,13 +110,16 @@ fn parse(args: &[String]) -> Result<Args, String> {
         yes: false,
         password: None,
         data: None,
+        names: Vec::new(),
     };
-    let mut words: Vec<String> = Vec::new();
+    // the names of packages keep their capitals
+    let (mut words, mut typed): (Vec<String>, Vec<String>) = Default::default();
     let mut given: Vec<String> = Vec::new();
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         if !arg.starts_with('-') && arg != "/?" {
             words.push(arg.to_lowercase());
+            typed.push(arg.clone());
             continue;
         }
         let (name, joined) = match arg.split_once('=') {
@@ -154,6 +170,11 @@ fn parse(args: &[String]) -> Result<Args, String> {
             }
         }
     }
+    // the names of packages stand behind the command
+    if words.len() > 2 && words[1] == OTHERS {
+        words.truncate(2);
+        out.names = typed.split_off(2);
+    }
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     out.command = match words.as_slice() {
         [] => return Err("No command was given.".to_string()),
@@ -163,6 +184,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
         ["backup"] => Command::Backup,
         ["restore"] => Command::Restore,
         ["restart"] => Command::Restart,
+        ["install", OTHERS] => Command::InstallOthers,
+        ["remove", OTHERS] => Command::RemoveOthers,
         ["install", what] => Command::Install(match *what {
             "wifi" | "wi-fi" => Slot::Package(Kind::Wifi),
             "apps" => Slot::Package(Kind::Apps),
@@ -175,17 +198,18 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "apps" => Kind::Apps,
             other => return Err(format!("Cannot remove: {}", other)),
         }),
-        ["install"] => return Err("install needs one of: wifi, firmware, kernel, apps.".to_string()),
-        ["remove"] => return Err("remove needs one of: wifi, apps.".to_string()),
+        ["install"] => return Err("install needs one of: wifi, firmware, kernel, apps, 3rd-party.".to_string()),
+        ["remove"] => return Err("remove needs one of: wifi, apps, 3rd-party.".to_string()),
         _ => return Err(format!("Unknown command: {}", words.join(" "))),
     };
     // an option that a command does not use is a mistake, not something to pass over
     let install = matches!(out.command, Command::Install(_));
-    let changes = install || matches!(out.command, Command::Remove(_) | Command::Restore | Command::Restart);
+    let changes = install || matches!(out.command, Command::Remove(_) | Command::InstallOthers | Command::RemoveOthers | Command::Restore | Command::Restart);
     for name in &given {
         let fits = match name.as_str() {
             "--radio" | "--password" => !matches!(out.command, Command::List | Command::Help),
-            "--file" | "--select" => install,
+            "--file" => install || out.command == Command::InstallOthers,
+            "--select" => install,
             "--backup" | "--parts" => out.command == Command::Restore,
             "--delete-stations" => out.command == Command::Remove(Kind::Apps),
             "--dry-run" | "--yes" | "-y" => changes,
@@ -197,6 +221,14 @@ fn parse(args: &[String]) -> Result<Args, String> {
     }
     if out.radio.is_none() && !matches!(out.command, Command::List | Command::Help) {
         return Err("--radio is required.".to_string());
+    }
+    // the file is the package
+    let named = matches!(out.command, Command::InstallOthers | Command::RemoveOthers) && out.file.is_none();
+    if (named && out.names.is_empty()) || out.names.iter().any(|n| n.trim().is_empty()) {
+        return Err(format!("{} needs the name of a package.", words.join(" ")));
+    }
+    if out.file.is_some() && !out.names.is_empty() {
+        return Err("--file cannot be used with a name.".to_string());
     }
     Ok(out)
 }
@@ -401,15 +433,24 @@ fn on_radio(mut toolkit: Toolkit, args: &Args) -> Result<(), Stop> {
         Toolkit::list_folder(&toolkit.folder, &toolkit.ctx);
         // a package named by its file takes the place of the folder's packages of that kind, for the reading too
         if let (Some(f), Command::Install(Slot::Package(kind))) = (&file, args.command) {
-            let packages = package::list_folder(f.parent().unwrap_or(Path::new(".")), VERSION);
-            let one = packages.into_iter().find(|p| p.path.file_name() == f.file_name()).ok_or_else(|| (FAILED, format!("Not a package: {}", f.display())))?;
-            if one.description.kind != kind {
+            let (packages, others) = package::list_all(f.parent().unwrap_or(Path::new(".")), VERSION);
+            let one = packages.into_iter().find(|p| p.path.file_name() == f.file_name());
+            if one.as_ref().is_some_and(|p| p.description.kind != kind) || others.packages.iter().any(|p| p.path.file_name() == f.file_name()) {
                 return Err((FAILED, format!("{} is not a {} package.", f.display(), kind.name())));
             }
+            let one = one.ok_or_else(|| (FAILED, format!("Not a package: {}", f.display())))?;
             let mut folder = toolkit.folder.lock().unwrap();
             folder.packages.retain(|p| p.description.kind != kind);
             folder.packages.push(one);
             radiolink::set_state_scripts(state_scripts(&folder.packages));
+        }
+        if let (Some(f), Command::InstallOthers) = (&file, args.command) {
+            let (ours, found) = package::list_all(f.parent().unwrap_or(Path::new(".")), VERSION);
+            if ours.iter().any(|p| p.path.file_name() == f.file_name()) {
+                return Err((FAILED, format!("{} is not a {} package.", f.display(), others::KIND)));
+            }
+            let one = found.packages.into_iter().find(|p| p.path.file_name() == f.file_name()).ok_or_else(|| (FAILED, format!("Not a package: {}", f.display())))?;
+            toolkit.folder.lock().unwrap().others.packages = vec![one];
         }
         if let Some(p) = &args.password {
             toolkit.shared.lock().unwrap().typed.push(p.clone());
@@ -426,6 +467,8 @@ fn on_radio(mut toolkit: Toolkit, args: &Args) -> Result<(), Stop> {
         Command::Install(Slot::Firmware) => install_firmware(&toolkit, &row, &id, file, args),
         Command::Install(Slot::Package(kind)) => install(&toolkit, &row, &id, kind, args),
         Command::Remove(kind) => remove(&toolkit, &row, &id, kind, args),
+        Command::InstallOthers => install_others(&toolkit, &row, &id, args),
+        Command::RemoveOthers => remove_others(&toolkit, &row, &id, args),
         _ => restart(&toolkit, &row, &id, args),
     }
 }
@@ -447,6 +490,7 @@ fn status(toolkit: &mut Toolkit, row: &Row, id: &Identity) -> Result<(), Stop> {
         // a kernel that the package has no sentence for is named by its number
         ["Kernel", &Some(card(Kind::Kernel)).filter(|t| !t.is_empty()).unwrap_or_else(|| kernel::number(id))],
         ["Apps", &card(Kind::Apps)],
+        [others::TITLE, &others::card_text(&id.third_party, &toolkit.folder.lock().unwrap().others.clone())],
         ["Wi-Fi network", &id.network],
     ]
     .iter()
@@ -582,6 +626,118 @@ fn remove(toolkit: &Toolkit, row: &Row, id: &Identity, kind: Kind, args: &Args) 
     }
     let (_, now) = read(toolkit, row.radio.address)?;
     Err((FAILED, package_card(kind, &now, &packages, None).text))
+}
+
+/// The one of `list` that `text` names: by its whole name, else by a part of it with its version. `app` tells the versions of
+/// one app from another's; of several versions the first that can be taken, unless two makers have one: then each is said with
+/// its maker, and that very line names it.
+fn by_name<'a, T>(list: &'a [T], text: &str, app: impl Fn(&T) -> String, line: impl Fn(&T) -> MarkLine) -> Result<&'a T, Stop> {
+    let title = |t: &T| {
+        let l = line(t);
+        format!("{} {}", l.name, l.version).trim_end().to_string()
+    };
+    let said = |list: &[&T]| list.iter().map(|t| format!("  {}", title(t))).collect::<Vec<_>>().join("\n");
+    let by_maker = |t: &T| format!("{} ({})", title(t), line(t).author);
+    if let Some(one) = list.iter().find(|t| by_maker(t).to_lowercase() == text.to_lowercase() && line(t).selectable) {
+        return Ok(one);
+    }
+    let exact: Vec<&T> = list.iter().filter(|t| line(t).name.to_lowercase() == text.to_lowercase()).collect();
+    let hits = if exact.is_empty() { list.iter().filter(|t| title(t).to_lowercase().contains(&text.to_lowercase())).collect() } else { exact };
+    let Some(first) = hits.first() else {
+        return Err((FAILED, format!("No {} package matches \"{}\". Available:\n{}", others::KIND, text, said(&list.iter().collect::<Vec<_>>()))));
+    };
+    let several = |text: &str, list: &[&T]| {
+        // two makers with an app of the same name
+        let (first, same) = (line(list[0]), |t: &&T| line(t).name.to_lowercase() == line(list[0]).name.to_lowercase());
+        if list.iter().all(same) && list.iter().any(|t| line(t).author != first.author) {
+            return Err((FAILED, format!("Available: {}", list.iter().map(|t| by_maker(t)).collect::<Vec<_>>().join(", "))));
+        }
+        Err((FAILED, format!("More than one {} package matches \"{}\":\n{}", others::KIND, text, said(list))))
+    };
+    if hits.iter().any(|t| app(t) != app(first)) {
+        return several(text, &hits);
+    }
+    let can: Vec<&T> = hits.iter().copied().filter(|t| line(t).selectable).collect();
+    if can.iter().any(|t| line(t).author != line(can[0]).author) {
+        return several(text, &can);
+    }
+    match can.first() {
+        Some(one) => Ok(one),
+        // each version with what is against it
+        None => Err((FAILED, hits.iter().map(|t| format!("{}: {}.", title(t), line(t).note)).collect::<Vec<_>>().join("\n"))),
+    }
+}
+
+/// The packages the command names, each judged beside the ones before it, as the window's list judges a mark.
+fn chosen_others(id: &Identity, found: &package::Others, args: &Args) -> Result<Vec<Package>, Stop> {
+    if found.packages.is_empty() {
+        return Err((FAILED, none_words(others::KIND)));
+    }
+    let mut marked: Vec<PathBuf> = Vec::new();
+    // with a file the list has that one package
+    let names = if args.file.is_some() { vec![String::new()] } else { args.names.clone() };
+    for name in &names {
+        let lines = others::select_lines(&id.third_party, found, &marked);
+        let line = |p: &Package| found.packages.iter().position(|q| q.path == p.path).map(|i| lines[i].clone()).unwrap_or_default();
+        let p = by_name(&found.packages, name, |p| if p.folder.is_empty() { p.path.display().to_string() } else { p.folder.to_lowercase() }, line)?;
+        if marked.contains(&p.path) {
+            continue;
+        }
+        // of one app only one version can be installed
+        if let Some(q) = found.packages.iter().find(|q| marked.contains(&q.path) && third_party::same_folder(&q.folder, &p.folder)) {
+            return Err((FAILED, format!("More than one {} package matches \"{}\":\n  {}\n  {}", others::KIND, p.name, q.title(), p.title())));
+        }
+        marked.push(p.path.clone());
+    }
+    Ok(found.packages.iter().filter(|p| marked.contains(&p.path)).cloned().collect())
+}
+
+fn install_others(toolkit: &Toolkit, row: &Row, id: &Identity, args: &Args) -> Result<(), Stop> {
+    let found = toolkit.folder.lock().unwrap().others.clone();
+    let picks = chosen_others(id, &found, args)?;
+    say(&format!("{}: {}", name_of(id), picks.iter().map(Package::title).collect::<Vec<_>>().join(", ")));
+    let (ask, text, _) = others::question(&picks, &id.third_party, &found);
+    confirm(args, &ask, &text)?;
+    toolkit.start_others_install(row, id, picks, false);
+    follow_others(toolkit, row, &found)
+}
+
+fn remove_others(toolkit: &Toolkit, row: &Row, id: &Identity, args: &Args) -> Result<(), Stop> {
+    let found = toolkit.folder.lock().unwrap().others.clone();
+    let apps = id.third_party.removable();
+    if apps.is_empty() {
+        return Err((FAILED, others::card_text(&id.third_party, &found)));
+    }
+    let mut picks: Vec<Installed> = Vec::new();
+    for name in &args.names {
+        let line = |a: &Installed| others::remove_lines(std::slice::from_ref(a), &[]).remove(0);
+        let one = by_name(&apps, name, |a| a.folder.clone(), line)?;
+        if !picks.contains(one) {
+            picks.push(one.clone());
+        }
+    }
+    say(&format!("{}: {}", name_of(id), picks.iter().map(Installed::title).collect::<Vec<_>>().join(", ")));
+    let (ask, text) = others::remove_question(&picks);
+    confirm(args, &ask, &text)?;
+    toolkit.start_others_remove(row, id, picks);
+    follow_others(toolkit, row, &found)
+}
+
+/// Follows the card "3rd party packages" until its work is over.
+fn follow_others(toolkit: &Toolkit, row: &Row, found: &package::Others) -> Result<(), Stop> {
+    let mut progress = Progress::default();
+    loop {
+        match &*toolkit.others.lock().unwrap() {
+            OthersWork::Running { text, part, .. } => progress.say(text, Some(*part)),
+            OthersWork::Done { tone, text } => return ended((*tone == Tone::Good, text.clone())),
+            _ => break,
+        }
+        cannot_stop();
+        pause();
+    }
+    // the card says it from what the radio has now
+    let (_, now) = read(toolkit, row.radio.address)?;
+    Err((FAILED, others::card_text(&now.third_party, found)))
 }
 
 fn install_firmware(toolkit: &Toolkit, row: &Row, id: &Identity, file: Option<PathBuf>, args: &Args) -> Result<(), Stop> {
@@ -790,7 +946,15 @@ mod tests {
             ("status", "--radio is required."),
             ("status --radio 192.168.1", "Not an address: 192.168.1"),
             ("status --radio", "--radio needs a value."),
-            ("install --radio 10.0.0.2", "install needs one of: wifi, firmware, kernel, apps."),
+            ("install --radio 10.0.0.2", "install needs one of: wifi, firmware, kernel, apps, 3rd-party."),
+            ("remove --radio 10.0.0.2", "remove needs one of: wifi, apps, 3rd-party."),
+            ("install 3rd-party --radio 10.0.0.2", "install 3rd-party needs the name of a package."),
+            ("remove 3rd-party --radio 10.0.0.2", "remove 3rd-party needs the name of a package."),
+            ("install 3rd-party timer", "--radio is required."),
+            ("install 3rd-party timer --radio 10.0.0.2 --file x.zip", "--file cannot be used with a name."),
+            ("install 3rd-party timer --radio 10.0.0.2 --select 1.0", "--select cannot be used with install 3rd-party."),
+            ("remove 3rd-party timer --radio 10.0.0.2 --file x.zip", "--file cannot be used with remove 3rd-party."),
+            ("install apps timer --radio 10.0.0.2", "Unknown command: install apps timer"),
             ("install clock --radio 10.0.0.2", "Cannot install: clock"),
             ("remove kernel --radio 10.0.0.2", "Cannot remove: kernel"),
             ("explode --radio 10.0.0.2", "Unknown command: explode"),
@@ -803,6 +967,102 @@ mod tests {
         ] {
             assert_eq!(args(line).unwrap_err(), why, "{line}");
         }
+    }
+
+    #[test]
+    fn packages_of_other_makers_are_named() {
+        let a = quoted(&["install", "3rd-party", "Night Light", "--radio", "10.0.0.2", "Sleep Sounds 2.0.0", "--yes"]).unwrap();
+        assert_eq!((a.command, a.names, a.yes), (Command::InstallOthers, vec!["Night Light".to_string(), "Sleep Sounds 2.0.0".to_string()], true));
+        let a = quoted(&["REMOVE", "3RD-PARTY", "dlna", "--radio=10.0.0.2", "--dry-run"]).unwrap();
+        assert_eq!((a.command, a.names, a.dry_run), (Command::RemoveOthers, vec!["dlna".to_string()], true));
+        assert_eq!(quoted(&["install", "3rd-party", "--file", "x.zip", "--radio", "10.0.0.2"]).unwrap().names, Vec::<String>::new());
+
+        // a radio with one app, a folder with four packages of three apps, one of them for a newer Toolkit
+        let pack = |folder: &str, name: &str, version: &str| Package { path: PathBuf::from(format!("{folder}{version}.zip")), folder: folder.into(), name: name.into(), version: version.into(), author: "A".into(), kb: 100, verdict: radiolink::third_party::Verdict::Good };
+        let mut late = pack("NightLight", "Night Light", "1.2.0");
+        late.verdict = radiolink::third_party::Verdict::NeedsToolkit("1.1.90".into());
+        let mut found = package::Others { packages: vec![pack("NightLight", "Night Light", "1.1.0"), late, pack("NightClock", "Night Clock", "2.0.0"), pack("Night", "Night", "1.0.0")], apps_names: vec![] };
+        third_party::sort(&mut found.packages);
+        let mut id = Identity { third_party: third_party::OnRadio::from_lines("third.on=yes\nthird.apps=Standalone Radio Apps 1.0.21 for x\nthird.tree=yes\nthird.free=26400\n"), ..Identity::default() };
+        let choose = |id: &Identity, names: &[&str]| chosen_others(id, &found, &Args { names: names.iter().map(|n| n.to_string()).collect(), ..quoted(&["remove", "3rd-party", "x", "--radio", "10.0.0.2"]).unwrap() }).map(|p| p.iter().map(|p| p.title()).collect::<Vec<_>>()).map_err(|e| e.1);
+        // the newest that can be installed; a part of the name; the whole name of one that is a part of others; a version
+        assert_eq!(choose(&id, &["night light"]).unwrap(), ["Night Light 1.1.0"]);
+        assert_eq!(choose(&id, &["clock", "light"]).unwrap(), ["Night Clock 2.0.0", "Night Light 1.1.0"]);
+        assert_eq!(choose(&id, &["night"]).unwrap(), ["Night 1.0.0"]);
+        assert_eq!(choose(&id, &["night light 1.2"]).unwrap_err(), "Night Light 1.2.0: needs Toolkit 1.1.90 or newer.");
+        assert_eq!(choose(&id, &["nigh"]).unwrap_err(), "More than one 3rd party package matches \"nigh\":\n  Night 1.0.0\n  Night Clock 2.0.0\n  Night Light 1.2.0\n  Night Light 1.1.0");
+        assert!(choose(&id, &["dlna"]).unwrap_err().starts_with("No 3rd party package matches \"dlna\". Available:\n  Night 1.0.0\n"));
+        // the third does not fit beside the other two
+        assert_eq!(choose(&id, &["night", "clock", "light"]).unwrap_err(), "Night Light 1.2.0: needs Toolkit 1.1.90 or newer.\nNight Light 1.1.0: not enough space.");
+        id.third_party.on = false;
+        assert_eq!(choose(&id, &["clock"]).unwrap_err(), "Night Clock 2.0.0: requires the Apps package.");
+    }
+
+    fn quoted(a: &[&str]) -> Result<Args, String> {
+        parse(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+
+    /// A name that is empty (a script's variable that is not set) names nothing, and not whatever the radio has.
+    #[test]
+    fn an_empty_name_is_refused() {
+        for (names, what) in [(&[""][..], "remove"), (&["  "], "remove"), (&["Night Light", ""], "remove"), (&["", "Night Light"], "install")] {
+            let line = [&[what, "3rd-party"], names, &["--radio", "10.0.0.2", "--yes"]].concat();
+            assert_eq!(quoted(&line).unwrap_err(), format!("{what} 3rd-party needs the name of a package."), "{line:?}");
+        }
+        assert_eq!(quoted(&["install", "3rd-party", "", "--file", "x.zip", "--radio", "10.0.0.2"]).unwrap_err(), "install 3rd-party needs the name of a package.");
+    }
+
+    #[test]
+    fn two_packages_of_one_app_are_refused() {
+        let pack = |name: &str, version: &str, author: &str| {
+            let folder = name.replace(' ', "");
+            Package { path: PathBuf::from(format!("{folder}{version}{author}.zip")), folder, name: name.into(), version: version.into(), author: author.into(), kb: 100, verdict: third_party::Verdict::Good }
+        };
+        let mut found = package::Others { packages: vec![pack("DLNA Renderer", "1.0.1", "A"), pack("DLNA Renderer", "1.0.2", "A"), pack("Night Light", "1.1.0", "B"), pack("Night Light", "3.0.0", "C")], apps_names: vec![] };
+        third_party::sort(&mut found.packages);
+        let mut id = Identity { third_party: third_party::OnRadio::from_lines("third.on=yes\nthird.apps=Standalone Radio Apps 1.0.21 for x\nthird.tree=yes\nthird.free=40000\n"), ..Identity::default() };
+        let choose = |id: &Identity, names: &[&str]| {
+            let args = quoted(&[&["install", "3rd-party"], names, &["--radio", "10.0.0.2"]].concat()).unwrap();
+            chosen_others(id, &found, &args).map(|p| p.iter().map(|p| format!("{} by {}", p.title(), p.author)).collect::<Vec<_>>())
+        };
+        // two versions of one app
+        assert_eq!(choose(&id, &["DLNA Renderer 1.0.1", "DLNA Renderer 1.0.2"]), Err((FAILED, "More than one 3rd party package matches \"DLNA Renderer\":\n  DLNA Renderer 1.0.1\n  DLNA Renderer 1.0.2".to_string())));
+        assert_eq!(choose(&id, &["dlna", "DLNA Renderer 1.0.2"]).unwrap(), ["DLNA Renderer 1.0.2 by A"]);
+        // two makers' packages for one app folder: the version tells them apart, and so does what the radio has
+        assert_eq!(choose(&id, &["Night Light"]), Err((FAILED, "Available: Night Light 3.0.0 (C), Night Light 1.1.0 (B)".to_string())));
+        assert_eq!(choose(&id, &["night light 1.1.0 (b)"]).unwrap(), ["Night Light 1.1.0 by B"]);
+        assert_eq!(choose(&id, &["Night Light 1.1.0"]).unwrap(), ["Night Light 1.1.0 by B"]);
+        id.third_party = third_party::OnRadio::from_lines("third.on=yes\nthird.apps=Standalone Radio Apps 1.0.21 for x\nthird.tree=yes\nthird.free=40000\nthird.app=NightLight yes 100\nthird.of.name=Night Light\nthird.of.version=1.0.0\nthird.of.author=B\n");
+        assert_eq!(choose(&id, &["Night Light"]).unwrap(), ["Night Light 1.1.0 by B"]);
+        // the name as it was typed
+        assert!(choose(&id, &["Day Light"]).unwrap_err().1.starts_with("No 3rd party package matches \"Day Light\"."));
+    }
+
+    /// A zip with one file, not packed.
+    fn zip(name: &str, data: &[u8]) -> Vec<u8> {
+        let crc = !data.iter().fold(!0u32, |c, b| (0..8).fold(c ^ u32::from(*b), |c, _| if c & 1 == 1 { c >> 1 ^ 0xEDB8_8320 } else { c >> 1 }));
+        let size = data.len() as u32;
+        let sizes = [&crc.to_le_bytes()[..], &size.to_le_bytes(), &size.to_le_bytes(), &(name.len() as u16).to_le_bytes()].concat();
+        let file = [b"PK\x03\x04\x14\0\0\x08\0\0\0\0\0\0", &sizes[..], b"\0\0", name.as_bytes(), data].concat();
+        let list = [b"PK\x01\x02\x14\0\x14\0\0\x08\0\0\0\0\0\0", &sizes[..], &[0; 16], name.as_bytes()].concat();
+        let (at, long) = (file.len() as u32, list.len() as u32);
+        [&file[..], &list, b"PK\x05\x06\0\0\0\0\x01\0\x01\0", &long.to_le_bytes(), &at.to_le_bytes(), b"\0\0"].concat()
+    }
+
+    /// A file of another kind is said to be one; before anything is asked of the radio.
+    #[test]
+    fn a_file_of_another_kind() {
+        let folder = others::window_tests::own_data_folder().join("files");
+        std::fs::create_dir_all(&folder).unwrap();
+        let said = |file: &str, data: &[u8]| {
+            let path = folder.join(file);
+            std::fs::write(&path, data).unwrap();
+            let args = quoted(&["install", "apps", "--file", path.to_str().unwrap(), "--radio", "127.78.9.9"]).unwrap();
+            on_radio(Toolkit::with(&egui::Context::default()), &args).unwrap_err().1.replace(&path.display().to_string(), file)
+        };
+        let ini = b"[package]\nkind = 3rd party\nname = Night Light\nversion = 1.1.0\nauthor = A\ntoolkit = 1.1.80\n";
+        assert_eq!(said("NightLight_1.1.0.zip", &zip("p/package.ini", ini)), "NightLight_1.1.0.zip is not a Apps package.");
+        assert_eq!(said("nothing.zip", b"hello"), "Not a package: nothing.zip");
     }
 
     #[test]
