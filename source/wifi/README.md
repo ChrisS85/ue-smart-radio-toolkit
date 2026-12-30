@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Version | 2.2.1.385_hf |
+| Version | 2.2.1.386_hf |
 | Supported devices | UE Smart Radio and Squeezebox Radio, hardware revision below 9 (Atheros AR6002 Wi-Fi chip, revision 2) |
 | Required firmware | Squeezebox Radio firmware with Linux kernel 2.6.26.8-rt16: Logitech 7.4.0 to 7.7.3, Community Firmware 8 and 9. SSH enabled. |
 
@@ -45,7 +45,7 @@ checks pass.
 
 ### UE Smart Radio Toolkit
 
-1. Copy `wifi-2.2.1.385_hf.zip` to the Toolkit's Packages folder.
+1. Copy `wifi-2.2.1.386_hf.zip` to the Toolkit's Packages folder.
 2. Select the radio. On the Wi-Fi update card, click Select package and choose this package.
 3. Click the Install or Update button. The radio restarts when the installation is complete.
 
@@ -108,7 +108,7 @@ After the restart, over SSH:
     # Expected: 32
 
     head -n 1 /etc/ar6000/VERSION
-    # Expected: package 2.2.1.385_hf (the custom firmware/driver package)
+    # Expected: package 2.2.1.386_hf (the custom firmware/driver package)
 
     sh /etc/ar6000/install.sh --check
     # Reports compatibility and the guard status for this boot
@@ -221,7 +221,7 @@ change the kernel.
 - `package.ini`, `state.sh`, `MD5SUMS`: used by the UE Smart Radio Toolkit.
 - `source/driver/`: complete patched driver source (`host/`, `include/`) and `ar6000-changes.patch`, the changes
   relative to Community Firmware 9.0.2.
-- `source/firmware/`: chip firmware build kit: C source for the 102 modified functions, `fw.h`, `fw_protos.h`, the
+- `source/firmware/`: chip firmware build kit: C source for the 103 modified functions, `fw.h`, `fw_protos.h`, the
   stock firmware 2.1.2.62 as assembly source (`asm/`), build scripts (`tools/`), `expected_checksums.txt` and
   `BUILDING.md`.
 - `RELEASE_NOTES.md`: resolved issues, changed defaults, known issues.
@@ -235,7 +235,7 @@ change the kernel.
   GNU make 3.81), the commands to prepare the 2.6.26.8-rt16 kernel tree and build the module with
   `source/driver/build.sh`, and how to compare the result with the released module (`source/driver/tools/compare_ko.py`).
   The kernel configuration and `Module.symvers` are in `source/driver/kernel/`.
-- **Chip firmware.** Based on Atheros firmware 2.1.2.62 as shipped on the radio, with 102 functions replaced.
+- **Chip firmware.** Based on Atheros firmware 2.1.2.62 as shipped on the radio, with 103 functions replaced.
   `source/firmware/BUILDING.md` names the toolchain (Espressif `xtensa-esp-elf`, release `esp-16.2.0_20261109`:
   GCC 16.2.0, binutils 2.47) and gives the commands that build the stock 2.1.2.62 image and this package's image with
   `source/firmware/tools/build_firmware.py`. Each build compares the size, MD5 and SHA-256 of its result with

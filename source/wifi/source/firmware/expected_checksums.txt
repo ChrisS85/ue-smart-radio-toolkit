@@ -1,4 +1,4 @@
 # expected_checksums.txt - size and checksums of the two firmware images this kit builds (read by tools/build_firmware.py)
 # image      bytes   md5                               sha256
 stock        177073  aa9283c9164b10ff18f8a3bd7ad647e8  450ebdffeab01f78c830c18f6e46663bde687dd3b4372eacc29ee577d8d27f62
-corrected    176613  b8468840cc760615b2978189d353fc28  a506c2ed6a947d6c5f6a6560c1038c6fc5631eaa602bf300a49c7ce6ca0b9022
+corrected    176958  a77cd2108a5eee67c4bd770786453d84  5a73fc207cfe2dc9dac59835d05e21394b7621df028a05d16ca3ce9a4dda8f61

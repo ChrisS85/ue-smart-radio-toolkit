@@ -1,6 +1,6 @@
-# Release Notes — Custom Wi-Fi Package 2.2.1.385_hf
+# Release Notes — Custom Wi-Fi Package 2.2.1.386_hf
 
-Package Version: 2.2.1.385_hf
+Package Version: 2.2.1.386_hf
 Applies To: UE Smart Radio and Squeezebox Radio (AR6002 revision 2, hardware revision below 9)
 Required OS: Squeezebox Radio firmware with Linux kernel 2.6.26.8-rt16 (Logitech 7.4.0 to 7.7.3, Community Firmware 8 and 9)
 
@@ -30,7 +30,7 @@ Fixes are listed in two sections. "UE Smart Radio Related Fixes" lists correctio
 - Works with the firmware's cut long beacons: an element cut off at the end of a cut beacon report is discarded instead of being read as complete.
 
 ### Wi-Fi Chip Firmware (`athwlan.bin`)
-Based on stock Atheros firmware 2.1.2.62 with 102 functions corrected and the remaining 694 functions unchanged (image size 176,613 bytes; the stock image is 177,073 bytes).
+Based on the stock Atheros firmware 2.1.2.62, with corrections to 103 of its 796 functions.
 
 - **Receive buffers of 800 bytes.** The chip's 11,952-byte receive ring is divided into 14 buffers of 800 bytes instead of 21 of 520 (the same 7 full-size frames of streaming queue depth), so beacons and probe responses of up to 800 bytes are received whole.
 - **Long beacons are cut, not dropped.** A beacon or probe response longer than 800 bytes is processed from its first 800 bytes instead of being dropped, so networks with long beacons can be found and joined, and the rest of the frame's receive buffers are returned to the chip's receive ring (stock firmware lost one buffer for good per extra buffer). A cut beacon does not make the radio drop its connection or remove the network's entry, and does not clear the WMM, WPA/RSN, pre-authentication or protection settings learned from a whole frame. What lies beyond the first 800 bytes is not seen (see Known Issues). Other management frames longer than 780 bytes are dropped.
@@ -51,6 +51,7 @@ Based on stock Atheros firmware 2.1.2.62 with 102 functions corrected and the re
 - Resolves an off-by-one basic-rate scan past the end of the rate set when selecting 802.11g CCK protection rates, and corrects a scan-dwell debug log argument order mismatch.
 - Cisco Compatible Extensions (CCX) frames received over the air: traffic-stream reports are not sent without a free buffer or for a stream that does not exist, and their roam-count and delay statistics are computed correctly; the previous-access-point report is sent only once and only when one was recorded.
 - A misleading medium-time log line is no longer printed.
+- Resolves a Wi-Fi reception issue with power saving turned on. Power saving remains off by default.
 
 ### Startup and Network Scripts (`loadAR6000l.sh`, `wpa_action`, `wifi-unhold.sh`)
 - Resolves an issue where long active-scan probe responses from some routers caused the Wi-Fi receiver to stop hearing traffic (passive scanning is now enabled by default).

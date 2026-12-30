@@ -3,7 +3,7 @@
 This folder holds everything needed to rebuild the AR6002 chip firmware from source and to check, byte for byte, that the result is the file this package ships. It builds two images:
 
 - the **stock** image: Atheros firmware 2.1.2.62 as it is on the radio (`/lib/atheros/athwlan.bin`, 177,073 bytes), from the assembly source in `asm/`;
-- the **corrected** image: the file this package installs (`install/lib/atheros/custom/athwlan.bin`, 176,613 bytes), which is the stock image with 102 functions replaced by the C files in this folder.
+- the **corrected** image: the file this package installs (`install/lib/atheros/custom/athwlan.bin`, 176,958 bytes), which is the stock image with 103 functions replaced by the C files in this folder.
 
 Neither binary is an input of the build. Their sizes and checksums are recorded in `expected_checksums.txt`, and the build ends by saying whether its result equals the record.
 
@@ -11,7 +11,7 @@ Neither binary is an input of the build. Their sizes and checksums are recorded 
 
 | Path | Contents |
 |---|---|
-| `*.c` (102 files) | The corrected functions, one per file. A comment line `@replaces <name> 0x<address>` in each names the stock function it takes the place of. |
+| `*.c` (103 files) | The corrected functions, one per file. A comment line `@replaces <name> 0x<address>` in each names the stock function it takes the place of. |
 | `fw.h` | The header every C file includes: integer types, the ROM dispatch macros, the helper macros. |
 | `fw_protos.h` | The typed prototype of every function of the firmware, with its address. |
 | `asm/athwlan.S` | The top of the assembly source: it includes the data files and then the code files. |
@@ -31,7 +31,7 @@ Neither binary is an input of the build. Their sizes and checksums are recorded 
 
 The toolchain is not part of this package and the build changes nothing in it: it only reads the toolchain's files and writes into the output folder you name.
 
-**The exact release matters.** The recorded checksums were made with that release. Another GCC version will, in all likelihood, compile the 102 C functions to different instructions (other register choices, another code size); the build then either stops at one of its checks or ends with `DIFFERENT`, and the image it wrote is not the shipped one and has not been run by anyone. The stock image is assembled from instructions written out one by one, with the assembler's transformations switched off, so it depends less on the version of binutils; other versions were not tested. The build prints the versions it found and a warning when they are not the ones above.
+**The exact release matters.** The recorded checksums were made with that release. Another GCC version will, in all likelihood, compile the 103 C functions to different instructions (other register choices, another code size); the build then either stops at one of its checks or ends with `DIFFERENT`, and the image it wrote is not the shipped one and has not been run by anyone. The stock image is assembled from instructions written out one by one, with the assembler's transformations switched off, so it depends less on the version of binutils; other versions were not tested. The build prints the versions it found and a warning when they are not the ones above.
 
 For reference, in the Windows x86-64 archive of that release `lib/xtensa_esp32.so` has the sha256 `32e2d406d4f9201656de7f7d2b1604e59146658362b1adc93682be9b593ac825`.
 
@@ -68,22 +68,22 @@ The corrected build prints what it did (the lines are shortened here) and ends w
 ```
 stock reference: 177073 bytes, equals the stock image recorded in expected_checksums.txt
 processor configuration: xtensa_ar6002.so (PE, 393288 bytes, sha256 9673949e...): 19 fields of xtensa_config_v1 and 3 of xtensa_config_v3 written as 0
-C files 102, functions replaced 102, helper functions 0, jump-table words kept as stock numbers 60
-  total: stock 26452 bytes, C 25978 bytes
-L32R: 458 in the C functions re-encoded for the literal base (the objects carry 458 L32R relocations); ...
+C files 103, functions replaced 103, helper functions 2, jump-table words kept as stock numbers 60
+  total: stock 26502 bytes, C 26273 bytes
+L32R: 475 in the C functions re-encoded for the literal base (the objects carry 475 L32R relocations); ...
 LITERALS: stock pool 1027 literals, 173 read by nothing left: freed, 692 bytes; ...
-INSTRUCTIONS: 9918 instructions in 102 C functions, every one among the 100 mnemonics the stock image or the ROM uses ...
-STACK: 102 replaced functions against their stock ENTRY frames: 20 grow (largest +16 bytes), 7 shrink, 75 the same; ...
-WARNING STACK: ... (23 lines: every function whose stack frame is larger than its stock function's, and the three whose stock frame is already above 256 bytes)
-LAYOUT: 0x502400..0x52d5e5, highest address 0x52d5e4 (the stock image ends 0x52d7b1; the loader's patch block starts 0x52d8bc)
+INSTRUCTIONS: 10064 instructions in 105 C functions, every one among the 100 mnemonics the stock image or the ROM uses ...
+STACK: 103 replaced functions against their stock ENTRY frames: 20 grow (largest +16 bytes), 7 shrink, 76 the same; ...
+WARNING STACK: ... (25 lines: every function whose stack frame is larger than its stock function's, the three whose stock frame is already above 256 bytes, and the two helper functions)
+LAYOUT: 0x502400..0x52d73e, highest address 0x52d73d (the stock image ends 0x52d7b1; the loader's patch block starts 0x52d8bc)
 IMAGE: <out>\corrected\athwlan.bin
-  size   176613 bytes
-  md5    b8468840cc760615b2978189d353fc28
-  sha256 a506c2ed6a947d6c5f6a6560c1038c6fc5631eaa602bf300a49c7ce6ca0b9022
+  size   176958 bytes
+  md5    a77cd2108a5eee67c4bd770786453d84
+  sha256 5a73fc207cfe2dc9dac59835d05e21394b7621df028a05d16ca3ce9a4dda8f61
 IDENTICAL: the image equals the corrected image recorded in expected_checksums.txt
 ```
 
-The md5 `b8468840cc760615b2978189d353fc28` is the one the package's `VERSION` and `install/lib/atheros/custom/VERSION` give for `athwlan.bin`.
+The md5 `a77cd2108a5eee67c4bd770786453d84` is the one the package's `VERSION` and `install/lib/atheros/custom/VERSION` give for `athwlan.bin`.
 
 The exit status is 0 for `IDENTICAL`, 2 when an image was built but differs from the record (the last line then starts with `DIFFERENT`), and 1 when the build failed (`BUILD FAILED: ...`).
 
@@ -99,7 +99,7 @@ python3 <package>/source/firmware/tools/build_firmware.py stock --out <out>/stoc
 python3 <package>/source/firmware/tools/build_firmware.py corrected --out <out>/corrected
 ```
 
-Verified: on Ubuntu 26.04.1 LTS (x86-64, running under WSL 2 on Windows 11), with Python 3.14 and the Linux x86-64 archive of the release above, `xtensa-esp-elf-16.2.0_20261109-x86_64-linux-gnu.tar.xz` (92,824,324 bytes), from a copy of this folder alone, the two commands gave the two recorded images: both builds ended with `IDENTICAL`. Other distributions and other processor architectures were not tried.
+Verified: on Ubuntu 26.04.1 LTS (x86-64, running under WSL 2 on Windows 11), with Python 3.14 and the Linux x86-64 archive of the release above, `xtensa-esp-elf-16.2.0_20261109-x86_64-linux-gnu.tar.xz` (92,824,324 bytes), from a copy of this folder alone, the two commands gave the two images recorded for package 2.2.1.385_hf: both builds ended with `IDENTICAL`. The sources of this version were built on Windows only. Other distributions and other processor architectures were not tried.
 
 - The corrected build derives its processor configuration library from the toolchain's `lib/xtensa_esp32.so`, which in the Linux toolchain is an ELF shared object (on Windows a PE DLL). `tools/make_dynconfig.py` handles both; it writes nothing unless the two records it finds hold exactly the values of the esp32 configuration, so a mismatch stops the build with a message instead of producing a wrong compiler configuration.
 - The last line of each build tells the result: `IDENTICAL` or `DIFFERENT`.
@@ -113,17 +113,17 @@ In the assembly source every function of the stock image is a section of its own
 
 1. Edit the C file. Keep its `@replaces` line, the function's name and its parameters (`fw_protos.h` declares them).
 2. Run the corrected build again with a new `--out` folder.
-3. The build ends with `DIFFERENT` and exit status 2: the recorded checksum belongs to the sources as shipped. The new image is `<out>/athwlan.bin`. (Checked: with one constant changed in `co_cancel_op.c` the build reported md5 `132a46d110abdcf74f80e4ae36a6d05f` and `DIFFERENT`; with the change undone it reported `IDENTICAL` again.)
+3. The build ends with `DIFFERENT` and exit status 2: the recorded checksum belongs to the sources as shipped. The new image is `<out>/athwlan.bin`. (Checked: with one constant changed in `co_cancel_op.c` the build reported md5 `bb199a402054990634be356d354d3194` and `DIFFERENT`; with the change undone it reported `IDENTICAL` again.)
 
 The build refuses (`BUILD FAILED: REFUSED: ...`) a C function that contains an instruction the stock code never uses (for example a hardware divide), that keeps writable data of its own, whose stack frame is more than 32 bytes larger than its stock function's, or that makes the image larger than the stock image (next section).
 
-C files named at the end of the command line are built instead of all 102; every function not named stays the stock assembly. (Checked with `co_start_op.c` alone: the build completed and reported `DIFFERENT`, as it must.) The same mechanism serves for replacing a further stock function: a new C file with `@replaces <name> 0x<address>`, the name and the data-view address being those in the function's header comment in `asm/text/`, and a function of that name as `fw_protos.h` declares it. Adding a 103rd function this way was not tried with this kit.
+C files named at the end of the command line are built instead of all 103; every function not named stays the stock assembly. (Checked with `co_start_op.c` alone: the build completed and reported `DIFFERENT`, as it must.) The same mechanism serves for replacing a further stock function: a new C file with `@replaces <name> 0x<address>`, the name and the data-view address being those in the function's header comment in `asm/text/`, and a function of that name as `fw_protos.h` declares it. Adding a 104th function this way was not tried with this kit.
 
 This kit rebuilds the image. It does not contain the tests with which each corrected function was compared with its stock function during development, so a function you change is untested until you test it.
 
 ## The size limit: 177,073 bytes
 
-The image is loaded at address 0x502400, and the stock image ends at 0x52d7b1. The radio's loader script writes its patch block at 0x52d8bc, 267 bytes further on, and on a running radio 264 of those 267 bytes in between were found to be non-zero: the running firmware uses that memory, and what it uses it for was not established. An image longer than the stock one would therefore occupy memory that is written while the firmware runs. The build refuses any image above 177,073 bytes, the size of the stock image. The corrected image is 176,613 bytes, 460 bytes shorter.
+The image is loaded at address 0x502400, and the stock image ends at 0x52d7b1. The radio's loader script writes its patch block at 0x52d8bc, 267 bytes further on, and on a running radio 264 of those 267 bytes in between were found to be non-zero: the running firmware uses that memory, and what it uses it for was not established. An image longer than the stock one would therefore occupy memory that is written while the firmware runs. The build refuses any image above 177,073 bytes, the size of the stock image. The corrected image is 176,958 bytes, 115 bytes shorter.
 
 ## Loading a modified image is at your own risk
 
