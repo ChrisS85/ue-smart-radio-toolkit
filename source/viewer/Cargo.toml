@@ -1,0 +1,17 @@
+# Cargo.toml - Radio Viewer: the Windows program for makers of apps that shows a radio with their app
+[package]
+name = "radio-viewer"
+version = "0.1.2"
+edition = "2021"
+
+[dependencies]
+eframe = "0.38.0"
+# in the lock file already, eframe brings them: the saved picture, a packed file of the check, the time in the log
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+flate2 = "1"
+chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
