@@ -12,3 +12,4 @@ Text files are committed with LF line ends, as in the author's repository; the c
 - Now Playing: per-song tracks and song pictures from Deezer and Apple
 - Presets: remember the last station; no custom stations is not an error
 - Live Radio menu, source handlers, switch back to Standalone Base
+- Genres, Trending, menu rows that can be moved, sound for other apps

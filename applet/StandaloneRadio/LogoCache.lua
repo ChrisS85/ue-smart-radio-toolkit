@@ -18,7 +18,8 @@ module(...)
 local LogoCache = {}
 LogoCache.__index = LogoCache
 
-local CACHE_DIR = "/etc/squeezeplay/userpath/StandaloneRadio/cache/logos"
+-- On the apps volume, not among the settings, whose volume holds 8 MB.
+local CACHE_DIR = "/mnt/sbdata/cache/radio/logos"
 local MAX_BYTES = 512 * 1024
 local MAX_FILES = 100
 local NEGATIVE_TTL = 3600

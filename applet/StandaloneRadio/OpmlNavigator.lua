@@ -2,7 +2,7 @@
 local M={}
 local Navigator={};Navigator.__index=Navigator
 function M.new(options)
-    return setmetatable({client=options.client,ui=options.ui,serial=0,contexts={},clock=options.clock or os.time,cacheTtl=options.cacheTtl},Navigator)
+    return setmetatable({client=options.client,ui=options.ui,serial=0,contexts={},clock=options.clock or os.time,cacheTtl=options.cacheTtl,rootEntries=options.rootEntries},Navigator)
 end
 function Navigator:cancel()
     self.serial=self.serial+1
@@ -109,6 +109,8 @@ function Navigator:open(url,title,inline,search)
                 for _,entry in ipairs(directory.children or {}) do
                     if not (root and entry.type=="search") then entries[#entries+1]=entry end
                 end
+                -- custom (build 0.1.33): our own rows of the first page, above the provider's
+                for position,entry in ipairs(root and self.rootEntries or {}) do table.insert(entries,position,entry) end
                 if search then
                     local stations={}
                     local function collect(children)

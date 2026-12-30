@@ -115,6 +115,7 @@ local REMEMBERED_SOURCES = {
 	radiofeeds = true,      -- RadioFeeds (OpmlClient.lua)
 	custom = true,          -- a custom OPML list's stations (OpmlClient.lua, OpmlProviders.lua "custom")
 	iheart = true,          -- iHeartRadio live stations (IHeartRadioApplet.lua); their handler finds the id again
+	app = true,             -- the station of another app, saved as a preset; what an app plays does not come here
 	siriusxm = true,        -- SiriusXM channels: the address is this radio's own relay (SiriusXMApplet.lua)
 }
 

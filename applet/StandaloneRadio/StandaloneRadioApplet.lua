@@ -42,21 +42,23 @@ local DEFAULT_COUNTRY_CODE = "NL"
 local POPULAR_LIMIT = 100
 local ALL_STATIONS_PAGE_SIZE = 100
 local SEARCH_RESULT_LIMIT = 250
+-- custom (build 0.1.33): Radio Browser's Genres, in name order: the row and the tag it asks for (a tag also finds
+-- longer ones: "rock" finds "classic rock")
+local GENRES = {
+	{ "80s", "80s" }, { "90s", "90s" }, { "Alternative", "alternative" }, { "Blues", "blues" },
+	{ "Christian", "christian" }, { "Classic Rock", "classic rock" }, { "Classical", "classical" },
+	{ "Country", "country" }, { "Dance", "dance" }, { "Electronic", "electronic" }, { "Folk", "folk" },
+	{ "Hip Hop", "hip hop" }, { "Jazz", "jazz" }, { "Latin", "latin" }, { "Metal", "metal" }, { "News", "news" },
+	{ "Oldies", "oldies" }, { "Pop", "pop" }, { "R&B", "rnb" }, { "Reggae", "reggae" }, { "Rock", "rock" },
+	{ "Soul", "soul" }, { "Sports", "sports" }, { "Talk", "talk" },
+}
 -- the author's 0.9.18 with this project's changes
-local VERSION = "0.9.18-custom (build 0.1.32)"
+local VERSION = "0.9.18-custom (build 0.1.37)"
 -- Standalone Base's server, the library on the radio itself: address 127.x, or this id
 -- (ServerMigration.LOCAL_UUID, applets/StandaloneBase/ServerMigration.lua); and how long a switch back to it is
 -- taken to be under way (the source chooser gives up after 20 s: ChooseMusicSourceApplet.lua, CONNECT_TIMEOUT)
 local STANDALONE_SERVER_ID = "9d989f40-499a-4b85-b92f-8dc415af2a04"
 local SWITCH_WAIT_SECONDS = 30
--- pictures for the list's own rows, by row; the files are the SiriusXM applet's, where the other applets
--- take them from too
-local ROW_PICTURES = {
-	browser = "applets/SiriusXM/radiobrowser_icon.png",
-	radiofeeds = "applets/SiriusXM/radiofeeds_icon.png",
-	tunein = "applets/SiriusXM/tunein_icon.png",
-	mystations = "applets/SiriusXM/mystations_icon.png",
-}
 
 module(..., Framework.constants)
 oo.class(_M, Applet)
@@ -186,7 +188,10 @@ function _ensureComponents(self)
 					end
 				end
 				self.baseNowPlaying:updateState(state, station, stationGeneration)
-				self:_refreshMenu()
+				-- custom: SoundPlay.lua is told; an error there does not reach the player
+				if self.appSoundPlay then
+					pcall(self.appSoundPlay.playerState, station, state, self.streamPlayer.stopReason)
+				end
 			end,
 			onMetadata = function(title, station, stationGeneration)
 				-- a source may clean its titles first (iHeartRadio: handler.cleanTitle; the second
@@ -214,9 +219,10 @@ function _ensureComponents(self)
 				end
 			end,
 			onSelected = function(station, stationGeneration)
-				self.lastStation = station
 				self.trackArtwork:reset(station)
 				self.baseNowPlaying:activate(station, stationGeneration)
+				if station.appPlay then return end   -- custom: what another app plays is not the user's last station
+				self.lastStation = station
 				settings.lastStationId = station.id
 				-- a station that can be played again is kept for after a restart; an episode, a
 				-- Pandora or LiveOne track and AirPlay are refused (PresetStore.lua, rememberStation)
@@ -225,12 +231,10 @@ function _ensureComponents(self)
 					settings.lastPreset = station.preset
 				end
 				self:storeSettings()
-				self:_refreshMenu()
 			end,
 			onConnected = function(station, stationGeneration)
-				self.lastStation = station
+				if not station.appPlay then self.lastStation = station end
 				self.baseNowPlaying:updateStation(station, stationGeneration)
-				self:_refreshMenu()
 			end,
 		},
 	})
@@ -271,6 +275,17 @@ function standaloneRadioRelease(self, player, server)
 end
 
 
+-- custom: called when the wake alarm starts (AlarmPlayback.lua, AlarmSnoozeApplet.lua). What another app plays ends,
+-- and the user's own station is the current one again. True: an app's sound ended just now or a moment ago.
+function alarmStarts(self)
+	self.alarmStarted = Framework:getTicks()
+	if self.streamPlayer then
+		self.streamPlayer.powerWasOff = nil   -- a switch-off just before is not one of the alarm's station (_watchdogTick)
+	end
+	return self.appSoundPlay ~= nil and self.appSoundPlay.giveWay()
+end
+
+
 -- Our stations play on the radio's own decoder with Now Playing published through Standalone Base; on another
 -- library (LMS) the player's Now Playing, pictures and commands are that library's. So opening Live Radio (`menu`)
 -- and starting any station (`_playStation`, where every applet's play comes: SiriusXM, iHeartRadio, Pandora,
@@ -288,6 +303,13 @@ local function _isStandaloneServer(server)
 		return true
 	end
 	return (server.getId and server:getId()) == STANDALONE_SERVER_ID
+end
+
+
+-- custom: true when the radio's own player is on another library than Standalone Base (SoundPlay.lua)
+function onOtherLibrary(self, player)
+	local server = player and player:getSlimServer()
+	return server and not _isStandaloneServer(server) or false
 end
 
 
@@ -375,28 +397,6 @@ function _sourceHandler(self, station)
 end
 
 
--- rows another applet adds to the list (iHeartRadio's Search and iHeartRadio); `rows` is a function
--- that returns the rows, asked at every rebuild of the list
-function registerListRows(self, key, rows)
-	self._listRows = self._listRows or {}
-	self._listRows[key] = rows
-	self:_refreshMenu()
-end
-
-
-local function rowIcon(path)
-	local icon
-	pcall(function()
-		local image = Surface:loadImage(path)
-		if image then
-			icon = Icon("icon")
-			icon:setValue(image)
-		end
-	end)
-	return icon
-end
-
-
 -- The applet is deliberately retained so its global hardware listeners stay
 -- active from boot until SqueezePlay exits.
 function free(self)
@@ -431,7 +431,7 @@ end
 
 
 function _playStation(self, station)
-	if not station then
+	if not station or station.appPlay and not self.appSoundPlay.mayStart(station) then   -- custom: an app's sound that was over before it began
 		return
 	end
 	-- on another library, the player goes back to Standalone Base first (_onStandalone)
@@ -443,15 +443,18 @@ function _playStation(self, station)
 		if not current then
 			log:warn("StandaloneRadio: saved user station unavailable id=", tostring(station.id),
 				" reason=", tostring(err))
+			if station.appPlay then return self.appSoundPlay.playerState(station, "FAILED") end   -- custom: the app is told
 			self:_showPopup(self:string("STANDALONE_RADIO_USER_STATION_UNAVAILABLE"), 3500)
 			return
 		end
 		local resolved = {}
 		for key, value in pairs(current) do resolved[key] = value end
 		resolved.preset = station.preset
+		resolved.appPlay, resolved.followOn = station.appPlay, station.followOn   -- custom: a preset that an app plays
 		station = resolved
 	end
 
+    if station.type=="opml" and station.appPlay then return self.appSoundPlay.playerState(station, "FAILED") end   -- custom: the app is told
     if station.type=="opml" then self:_showPopup(self:string("STANDALONE_RADIO_USER_STATION_UNAVAILABLE"));return end
 	self.playlistRequestGeneration = (self.playlistRequestGeneration or 0) + 1
 	if self.playlistClient and self.playlistClient.cancelPlaylist then self.playlistClient:cancelPlaylist() end
@@ -464,6 +467,7 @@ function _playStation(self, station)
 			if self.playlistRequestGeneration ~= playlistGeneration then return end
 			if not resolved then
 				log:warn("StandaloneRadio: OPML playlist resolution failed: ", tostring(err))
+				if station.appPlay then return self.appSoundPlay.playerState(station, "FAILED") end   -- custom: the app is told
 				self:_showPopup(self:string(code == "hls_unsupported" and "STANDALONE_RADIO_HLS_UNSUPPORTED" or "STANDALONE_RADIO_FAILED"), 5000)
 				return
 			end
@@ -493,7 +497,7 @@ function _assignPreset(self, number)
 	end
 
 	local station = self.streamPlayer:getCurrentStation()
-	if not station then
+	if not station or station.appPlay and station.episode then   -- custom: the file of an app is no station
 		_logInfo("no station selected for preset ", tostring(number))
 		self:_showPopup(self:string("STANDALONE_RADIO_NO_STATION_SELECTED"))
 		return
@@ -510,65 +514,7 @@ function _assignPreset(self, number)
 			end
 		end)
 		self:_showPopup(tostring(self:string("STANDALONE_RADIO_PRESET_SAVED")):gsub("%%d", tostring(number)))
-		self:_refreshMenu()
 	end
-end
-
-
-function _refreshMenu(self)
-	if not self.menuWidget then
-		return
-	end
-
-	-- the order: My Radio Stations, (iHeartRadio's Search 0, iHeartRadio 1), TuneIn, Radio Browser,
-	-- RadioFeeds. Each row has its picture.
-	local items = {
-		{
-			text = self:string("STANDALONE_RADIO_BROWSER"),
-			icon = rowIcon(ROW_PICTURES.browser),
-			sound = "SELECT",
-			weight = 3,
-			callback = function()
-				self:radioBrowserMenu()
-			end,
-		},
-		{
-			text = self:string("STANDALONE_RADIO_RADIOFEEDS"),
-			icon = rowIcon(ROW_PICTURES.radiofeeds),
-			sound = "SELECT",
-			weight = 4,
-			callback = function()
-				self:radioFeedsMenu(self.radioFeeds:rootUrl(), self:string("STANDALONE_RADIO_RADIOFEEDS"))
-			end,
-		},
-        {
-            text = self:string("STANDALONE_RADIO_TUNEIN"),icon=rowIcon(ROW_PICTURES.tunein),sound="SELECT",weight=2,
-            callback=function() self:tuneInMenu() end,
-        },
-		{
-			text = self:string("STANDALONE_RADIO_USER_STATIONS"),
-			icon = rowIcon(ROW_PICTURES.mystations),
-			sound = "SELECT",
-			weight = -1,
-			callback = function()
-				self:userStationsMenu()
-			end,
-		},
-	}
-	-- the rows other applets registered (registerListRows)
-	for key, rows in pairs(self._listRows or {}) do
-		local ok, extra = pcall(rows)
-		if ok and type(extra) == "table" then
-			for _, row in ipairs(extra) do
-				items[#items + 1] = row
-			end
-		else
-			log:warn("StandaloneRadio: the rows of ", tostring(key), " failed: ", tostring(extra))
-		end
-	end
-
-	self.menuWidget:setItems(items)
-	self.menuWidget:reLayout()
 end
 
 
@@ -589,6 +535,35 @@ function _setDirectory(self, code, directory)
 	self.activeCountryCode = code
 	self.activeDirectory = directory
 	self:_renderRadioBrowserMenu()
+end
+
+
+-- custom (build 0.1.39): a list opened while the stations are still loading says so and is filled afterwards.
+function _waitForDirectory(self, window, menu, show)
+	if self.activeDirectory then return false end
+	local text
+	if self.directoryRefreshing then
+		text = "STANDALONE_RADIO_LOADING_STATIONS"
+		local waiting = { show = show }
+		self.directoryWaiting = waiting
+		window:addListener(EVENT_WINDOW_POP, function()
+			if self.directoryWaiting == waiting then self.directoryWaiting = nil end
+		end)
+	elseif self.directoryError then
+		text = "STANDALONE_RADIO_BROWSER_FAILED"
+	else
+		return false
+	end
+	menu:setItems({ { text = self:string(text), style = "item", weight = 0 } })
+	menu:reLayout()
+	return true
+end
+
+
+function _directoryDone(self)
+	local waiting = self.directoryWaiting
+	self.directoryWaiting = nil
+	if waiting then waiting.show() end
 end
 
 
@@ -615,6 +590,7 @@ function _refreshCountry(self, code, showProgress)
 			self.directoryLoadingCount = nil
 			self:_renderRadioBrowserMenu()
 		end
+		self:_directoryDone()
 	end, function(count)
 		if showProgress and code == self.activeCountryCode and identity == self.directoryIdentity then
 			self.directoryLoadingCount = count
@@ -664,16 +640,6 @@ function _stationItems(self, stations)
 		items[1] = { text = self:string("STANDALONE_RADIO_NO_STATIONS"), style = "item", weight = 0 }
 	end
 	return items
-end
-
-
-function _showStationList(self, title, stations)
-	local window = Window("text_list", title)
-	local menu = SimpleMenu("menu")
-	menu:setComparator(SimpleMenu.itemComparatorWeightAlpha)
-	window:addWidget(menu)
-	menu:setItems(self:_stationItems(stations))
-	self:tieAndShowWindow(window)
 end
 
 
@@ -750,8 +716,7 @@ end
 
 
 function _showAllStations(self)
-	local directory = self.activeDirectory
-	if not directory then self:_showStationList(self:string("STANDALONE_RADIO_ALL_STATIONS"), {}); return end
+	local directory
 	local window = Window("text_list", self:string("STANDALONE_RADIO_ALL_STATIONS"))
 	local menu = SimpleMenu("menu")
 	menu:setComparator(SimpleMenu.itemComparatorWeightAlpha)
@@ -775,7 +740,12 @@ function _showAllStations(self)
 		menu:setItems(items)
 		menu:reLayout()
 	end
-	showPage(0)
+	local function show()
+		if self:_waitForDirectory(window, menu, show) then return end
+		directory = self.activeDirectory
+		if directory then showPage(0) else menu:setItems(self:_stationItems({})) end
+	end
+	show()
 	self:tieAndShowWindow(window)
 end
 
@@ -790,12 +760,53 @@ function _showPopular(self)
 
 	self.popularIdentity = (self.popularIdentity or 0) + 1
 	local identity = self.popularIdentity
-	self.radioBrowser:popularAsync(self.activeDirectory, POPULAR_LIMIT, function(ranked, err)
-		if identity ~= self.popularIdentity then return end
-		if err then log:warn("StandaloneRadio: popular scan failed: ", tostring(err)) end
-		menu:setItems(self:_stationItems(ranked or {}))
+	local function show()
+		if self:_waitForDirectory(window, menu, show) then return end
+		self.radioBrowser:popularAsync(self.activeDirectory, POPULAR_LIMIT, function(ranked, err)
+			if identity ~= self.popularIdentity then return end
+			if err then log:warn("StandaloneRadio: popular scan failed: ", tostring(err)) end
+			menu:setItems(self:_stationItems(ranked or {}))
+			menu:reLayout()
+		end)
+	end
+	show()
+end
+
+
+-- custom (build 0.1.33): Radio Browser's genres; a genre lists the most played stations of the chosen country
+function _showGenre(self, name, tag)
+	local window = Window("text_list", name)
+	local menu = SimpleMenu("menu")
+	menu:setComparator(SimpleMenu.itemComparatorWeightAlpha)
+	window:addWidget(menu)
+	menu:setItems({ { text = self:string("STANDALONE_RADIO_LOADING"), style = "item", weight = 0 } })
+	window:addListener(EVENT_WINDOW_POP, function() self.radioBrowser:cancelGenre() end)
+	self:tieAndShowWindow(window)
+
+	self.radioBrowser:genreAsync(self:_selectedCountryCode(), tag, POPULAR_LIMIT, function(stations, err)
+		if err then
+			log:warn("StandaloneRadio: genre ", tag, " failed: ", tostring(err))
+			menu:setItems({ { text = self:string("STANDALONE_RADIO_BROWSER_FAILED"), style = "item", weight = 0 } })
+		else
+			menu:setItems(self:_stationItems(stations))
+		end
 		menu:reLayout()
 	end)
+end
+
+
+function _showGenres(self)
+	local window = Window("text_list", self:string("STANDALONE_RADIO_GENRES"))
+	local menu = SimpleMenu("menu")
+	menu:setComparator(SimpleMenu.itemComparatorWeightAlpha)
+	window:addWidget(menu)
+	local items = {}
+	for index, genre in ipairs(GENRES) do
+		items[index] = { text = genre[1], sound = "SELECT", weight = index,
+			callback = function() self:_showGenre(genre[1], genre[2]) end }
+	end
+	menu:setItems(items)
+	self:tieAndShowWindow(window)
 end
 
 
@@ -810,12 +821,16 @@ function _showSearchResults(self, query)
 
 	self.searchIdentity = (self.searchIdentity or 0) + 1
 	local identity = self.searchIdentity
-	self.radioBrowser:searchAsync(self.activeDirectory, query, SEARCH_RESULT_LIMIT, function(matches, err)
-		if identity ~= self.searchIdentity then return end
-		if err then log:warn("StandaloneRadio: search failed: ", tostring(err)) end
-		menu:setItems(self:_stationItems(matches or {}))
-		menu:reLayout()
-	end)
+	local function show()
+		if self:_waitForDirectory(window, menu, show) then return end
+		self.radioBrowser:searchAsync(self.activeDirectory, query, SEARCH_RESULT_LIMIT, function(matches, err)
+			if identity ~= self.searchIdentity then return end
+			if err then log:warn("StandaloneRadio: search failed: ", tostring(err)) end
+			menu:setItems(self:_stationItems(matches or {}))
+			menu:reLayout()
+		end)
+	end
+	show()
 end
 
 
@@ -853,7 +868,9 @@ function _getOpmlNavigator(self, provider)
     local navigator=self.opmlNavigators[provider]
     if not navigator then
         local client=assert(self.opmlClients and self.opmlClients[provider] or (provider=="radiofeeds" and self.radioFeeds))
-        navigator=OpmlNavigator.new({client=client,cacheTtl=client.provider and client.provider.directoryCacheTtl,ui={
+        -- custom (build 0.1.33): Trending, the first row under Search on TuneIn's first page
+        local rootEntries=provider=="tunein" and {{type="link",title=tostring(self:string("STANDALONE_RADIO_TRENDING")),url="http://opml.radiotime.com/Browse.ashx?c=trending"}} or nil
+        navigator=OpmlNavigator.new({client=client,rootEntries=rootEntries,cacheTtl=client.provider and client.provider.directoryCacheTtl,ui={
             window=function(title)
                 local window=Window("text_list",title)
                 local menu=SimpleMenu("menu")
@@ -990,6 +1007,7 @@ function _renderRadioBrowserMenu(self)
 	local items = {
 		{ text = self:string("STANDALONE_RADIO_SEARCH"), sound = "SELECT", weight = 1, callback = function() self:_showSearch() end },
 		{ text = popularLabel, sound = "SELECT", weight = 2, callback = function() self:_showPopular() end },
+		{ text = self:string("STANDALONE_RADIO_GENRES"), sound = "SELECT", weight = 2.5, callback = function() self:_showGenres() end },
 		{ text = allStationsLabel, sound = "SELECT", weight = 3, callback = function() self:_showAllStations() end },
 		{ text = tostring(self:string("STANDALONE_RADIO_COUNTRY")) .. ": " .. Countries.displayName(code), sound = "SELECT", weight = 4, callback = function() self:_showCountryMenu() end },
 		{ text = self:string("STANDALONE_RADIO_REFRESH"), sound = "SELECT", weight = 5, callback = function() self:_refreshCountry(code, true) end },
@@ -1024,85 +1042,42 @@ function radioBrowserMenu(self)
 end
 
 
-function menu(self)
-	if not self:_ensureComponents() then
-		return
-	end
-	-- on another library, the player goes back to Standalone Base first (_onStandalone)
-	if not self:_onStandalone("Live Radio", function() self:menu() end) then
-		return
-	end
-
-	-- "icon_list" draws each row's picture at its left ("text_list" draws text and arrow only); the
-	-- title is the string STANDALONE_RADIO, "Live Radio"
-	local window = Window("icon_list", self:string("STANDALONE_RADIO"))
-	local menu = SimpleMenu("menu")
-	menu:setComparator(SimpleMenu.itemComparatorWeightAlpha)
-	window:addWidget(menu)
-
-	self.menuWidget = menu
-	self:enableStandaloneMode()
-	self:_refreshMenu()
-	window:addListener(EVENT_WINDOW_POP, function()
-		self.menuWidget = nil
-	end)
-	self:tieAndShowWindow(window)
-	self.httpsProxyStatus:check(false)
+-- custom: Live Radio and On-Demand are folders of the radio's menu (StandaloneRadioMeta.lua). They open at their first
+-- row.
+local function showFolder(id)
+	local folder = jiveMain:getNodeTable()[id]
+	folder.menu:setSelectedIndex(1)
+	local window = folder.menu:getWindow()
+	window:setTitle(folder.item.text)
+	window:show()
 end
 
 
--- custom: the On-Demand list: the apps that play what
--- is chosen, each a row with its own tile, opening that app's menu. An app that is not on the radio has no row.
-local ON_DEMAND = {
-	{ "LiveOne", "LiveOne", "liveone_icon.png" },
-	{ "Pandora", "Pandora", "pandora_icon.png" },
-	{ "SoundCloud", "SoundCloud", "soundcloud_icon.png" },
-	{ "Bandcamp", "Bandcamp", "bandcamp_icon.png" },
-}
-
-
--- custom: SiriusXM's row of the Live Radio list, the last one;
--- nil when the SiriusXM applet is not on the radio
-function _siriusXMRow(self)
-	if not appletManager:hasApplet("SiriusXM") then
-		return nil
-	end
-	return {
-		text = "SiriusXM", icon = rowIcon("applets/SiriusXM/sxm_icon.png"), sound = "WINDOWSHOW", weight = 5,
-		callback = function()
-			local ok, applet = pcall(function()
-				return appletManager:loadApplet("SiriusXM")
-			end)
-			if ok and type(applet) == "table" and type(applet.menu) == "function" then
-				applet:menu()
-			end
-		end,
-	}
+function menu(self)
+	-- on another library, the player goes back to Standalone Base first (_onStandalone)
+	self:openRow("Live Radio", function()
+		showFolder("standaloneRadio")
+		self.httpsProxyStatus:check(false)
+	end)
 end
 
 
 function onDemandMenu(self)
-	local window = Window("icon_list", self:string("STANDALONE_RADIO_ON_DEMAND"))
-	local menu = SimpleMenu("menu")
-	for _, app in ipairs(ON_DEMAND) do
-		local name, label, picture = app[1], app[2], app[3]
-		if appletManager:hasApplet(name) then
-			menu:addItem({
-				text = label, icon = rowIcon("applets/" .. name .. "/" .. picture), sound = "WINDOWSHOW",
-				callback = function()
-					local ok, applet = pcall(function()
-						return appletManager:loadApplet(name)
-					end)
-					if ok and type(applet) == "table" and type(applet.menu) == "function" then
-						applet:menu()
-					end
-				end,
-			})
-		end
+	showFolder("onDemand")
+end
+
+
+-- custom: opens a row of Live Radio, wherever it is in the menu: on another library, the player goes back to
+-- Standalone Base first
+function openRow(self, what, open)
+	if not self:_ensureComponents() then
+		return
 	end
-	window:addWidget(menu)
-	self:tieAndShowWindow(window)
-	return window
+	if not self:_onStandalone(what, function() self:openRow(what, open) end) then
+		return
+	end
+	self:enableStandaloneMode()
+	open()
 end
 
 
