@@ -2,6 +2,7 @@ local pairs, pcall, setmetatable, tonumber, tostring, type = pairs, pcall, setme
 local require = require
 local appletManager = appletManager
 
+local io = require("io")
 local math = require("math")
 local string = require("string")
 
@@ -682,6 +683,7 @@ end
 
 
 function StreamPlayer:_resolveStreamRedirect(station, generation, callback)
+	if station.appFile then return callback(station) end   -- custom: a file on the radio (_feedFile)
 	if self.playlistResolver and self.playlistResolver.cancelPlaylist then self.playlistResolver:cancelPlaylist() end
 	self.redirectProbeToken = (self.redirectProbeToken or 0) + 1
 	local token = self.redirectProbeToken
@@ -832,7 +834,7 @@ function StreamPlayer:filterSend(packet)
 		return false
 	end
 	if self.ownsPlayback and self.desiredStation and self.desiredStation.episode and opcode=="STAT" then
-		if packet.event=="STMu" then self:stop();return true, true end -- audio drained, not merely network EOF
+		if packet.event=="STMu" then self.stopReason="ended";self:stop();self.stopReason=nil;return true, true end -- audio drained, not merely network EOF
 		if packet.event=="STMn" then self:stop("FAILED");return true, true end
 	end
 	if opcode == "META" then
@@ -874,7 +876,7 @@ end
 
 
 function StreamPlayer:_begin(station, reconnect)
-    self.paused=false;self.episodeEOF=false;self.lastPosition=nil
+    self.paused=false;self.episodeEOF=false;self.lastPosition=nil;self.stopReason=nil
     if station.episode then station.position_ms=0 end
 	if self.hlsMetadata then self.hlsMetadata:stop() end
 	self:_cancelReconnect()
@@ -999,11 +1001,35 @@ function StreamPlayer:_begin(station, reconnect)
 			)
 			self.pendingStation = nil
 			self.log:info("StandaloneRadio: decoder started codec=", tostring(playStation.codec), " mode=", decoder.mode)
+			if playStation.appFile then return self:_feedFile(playback, playStation) end   -- custom
 			playback:_streamConnect(ip, networkStation.port)
 		end)
 		end):addTask()
 	end)
 	return true
+end
+
+
+-- custom: a sound file in the folder of another app (SoundPlay.lua). The whole file goes into the firmware's stream
+-- buffer (3 MB) and is played as an episode that has arrived. Only `connect` makes a stream object, which has the
+-- feeding function; nothing is sent on it.
+function StreamPlayer:_feedFile(playback, station)
+	playback:_setSource("stream")
+	local buffer = Stream:connect("127.0.0.1", station.port)
+	local file = io.open(station.appFile, "rb")
+	local part = file and file:read(16384)
+	while part do
+		buffer:feedFromLua(part)
+		part = file:read(16384)
+	end
+	if file then file:close() end
+	buffer:setStreaming(false)   -- nothing more comes; without it the end is never told
+	buffer:disconnect()
+	self.episodeEOF = true
+	self.playbackActive = true
+	self:_powerKeepaliveTick()
+	self:_notifyState(station, "PLAYING", false)
+	self.callbacks.onConnected(station, self.stationGeneration)
 end
 
 
@@ -1049,7 +1075,9 @@ end
 
 
 function StreamPlayer:pause()
-    if not self.desiredStation or not self.desiredStation.episode then return self:stop() end
+    if not self.desiredStation or not self.desiredStation.episode then
+        self.stopReason="paused";self:stop();self.stopReason=nil;return   -- custom: the reason is told to another app
+    end
     if not self.playbackActive or self.paused then return end
     self.paused=true;decode:pauseAudio(0)
     self:_notifyState(self.desiredStation,"PAUSED",false)

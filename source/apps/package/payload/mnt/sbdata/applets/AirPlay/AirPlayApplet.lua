@@ -358,7 +358,9 @@ function _stop(self)
 	self._playing = false
 	self:_reset()
 	local radio = appletManager:loadApplet("StandaloneRadio")
-	if radio and radio.streamPlayer and type(radio.streamPlayer.stop) == "function" then
+	-- only its own station: another one, the wake alarm or another app may play by now
+	local current = radio and radio.streamPlayer and radio.streamPlayer:getCurrentStation()
+	if current and current.source == "airplay" and radio.streamPlayer.ownsPlayback and type(radio.streamPlayer.stop) == "function" then
 		-- "STOPPED": Standalone Base's Now Playing clears only on that state; "AIRPLAY" leaves the last song on the screen
 		pcall(function() radio.streamPlayer:stop("STOPPED") end)
 	end

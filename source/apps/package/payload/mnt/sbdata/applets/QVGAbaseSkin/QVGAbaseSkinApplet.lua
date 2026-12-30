@@ -2501,6 +2501,21 @@ function skin(self, s, reload, useDefaultSize)
 			zOrder = 9999
 	}
 
+	-- custom: the look of Live Radio and On-Demand: icon_list, with the pictures of the menu's rows (hm_...) in the
+	-- place of the others, without the space they have on Home
+	local pictures = {}
+	for name, style in pairs(s) do
+		if name:sub(1, 3) == "hm_" then
+			pictures[name] = { w = c.THUMB_SIZE, h = c.THUMB_SIZE, border = 0, img = style.img }
+		end
+	end
+	s.standalone_list = _uses(s.icon_list, {
+		menu = {
+			item = pictures,
+			selected = { item = pictures },
+		},
+	})
+
 end
 
 

@@ -8,7 +8,7 @@
 # APPS_TEST_ROOT is for tests on another computer only: a folder that stands in for the radio's /.
 
 R=${APPS_TEST_ROOT:-}
-VERSION="1.0.16"
+VERSION="1.0.23"
 MADE_FOR="9.0.2 r17160"
 KERNEL=2.6.26.8-rt16
 HOME_DIR=$R/etc/standaloneradioapps

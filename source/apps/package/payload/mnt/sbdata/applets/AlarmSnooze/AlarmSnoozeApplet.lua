@@ -680,6 +680,9 @@ function openAlarmWindow(self)
 		appletManager:callService("setCurrentPlayer", self.localPlayer)
 	end
 
+	-- custom: what another app plays gives way to every alarm, also without Standalone Base
+	pcall(function() appletManager:getAppletInstance("StandaloneRadio"):alarmStarts() end)
+
 	appletManager:callService("deactivateScreensaver")
 	
 	-- this method is called when the alarm time is hit

@@ -546,7 +546,12 @@ function addItem(self, item)
 		return EVENT_CONSUME
 	end
 	if item.iconStyle then
+		-- custom: a row that is added again, in another place, keeps its own picture
+		local picture = item.icon and item.icon.getImage and item.icon:getImage()
 		item.icon = Icon(item.iconStyle)
+		if picture then
+			item.icon:setValue(picture)
+		end
 	end
 	if not item.weight then
 		item.weight = 100

@@ -5,7 +5,6 @@ local os = require("os")
 local string = require("string")
 
 local AppletMeta = require("jive.AppletMeta")
-local Icon = require("jive.ui.Icon")
 local Surface = require("jive.ui.Surface")
 local Timer = require("jive.ui.Timer")
 
@@ -13,6 +12,7 @@ local pcall, tostring, type, tonumber, ipairs, pairs = pcall, tostring, type, to
 local require, collectgarbage, error = require, collectgarbage, error
 local math = require("math")
 local appletManager = appletManager
+local jiveMain = jiveMain
 
 -- the test hook's flag file is the SiriusXM applet's (one switch for both); see its Meta file
 local TESTHOOK = "/etc/squeezeplay/userpath/SiriusXM/testhook"
@@ -92,49 +92,31 @@ local function cleanTitle(station, title)
 	return artist .. " - " .. song, true
 end
 
-local function rowPicture(name)
-	local icon
-	pcall(function()
-		local image = Surface:loadImage("applets/IHeartRadio/" .. name)
-		if image then
-			icon = Icon("icon")
-			icon:setValue(image)
-		end
-	end)
-	return icon
+-- The two rows in Live Radio: My Radio Stations, Search, iHeartRadio, TuneIn (StandaloneRadioMeta.lua has the others)
+local function addRows(meta)
+	for _, row in ipairs({
+		{ "liveRadioSearch", "IHEART_SEARCH", 20, "search_icon.png", "liveSearch" },
+		{ "liveRadioIHeart", "IHEARTRADIO", 30, "iheart_icon.png", "menu" },
+	}) do
+		local id, open = row[1], row[5]
+		local item = meta:menuItem(id, "standaloneRadio", row[2], function(applet)
+			appletManager:loadApplet("StandaloneRadio"):openRow(id, function() applet[open](applet) end)
+		end, row[3], nil, "hm_myApps")
+		jiveMain:addItem(item)
+		pcall(function()
+			item.icon:setValue(Surface:loadImage("applets/IHeartRadio/" .. row[4]))
+		end)
+	end
 end
 
 
--- iHeartRadio's part in Standalone Radio, registered with it (StandaloneRadioApplet.lua, registerListRows and
--- registerSource). Without this applet its list and its titles are as they were. Returns true once both are
--- registered.
+-- iHeartRadio's part in Standalone Radio, registered with it (StandaloneRadioApplet.lua, registerSource).
+-- Without this applet its titles are as they were. Returns true once it is registered.
 local function arrange(meta)
 	local radio = appletManager:getAppletInstance("StandaloneRadio")
-	if type(radio) ~= "table" or type(radio.registerListRows) ~= "function"
-		or type(radio.registerSource) ~= "function" then
+	if type(radio) ~= "table" or type(radio.registerSource) ~= "function" then
 		return false                                  -- not loaded yet; tried again
 	end
-	-- The two rows, asked for at every rebuild of the list. The order: My Radio Stations, Search, iHeartRadio,
-	-- TuneIn, Radio Browser, RadioFeeds UK & Ireland; Standalone Radio gives its own rows their weights and pictures.
-	radio:registerListRows("iheart", function()
-		return {
-			{
-				text = meta:string("IHEART_SEARCH"), icon = rowPicture("search_icon.png"), sound = "WINDOWSHOW",
-				weight = 0,
-				callback = function()
-					appletManager:loadApplet("IHeartRadio"):liveSearch()
-				end,
-			},
-			{
-				text = meta:string("IHEARTRADIO"), icon = rowPicture("iheart_icon.png"), sound = "WINDOWSHOW",
-				weight = 1,
-				callback = function()
-					appletManager:loadApplet("IHeartRadio"):menu()
-				end,
-			},
-		}
-	end)
-	log:info("IHeartRadio: the rows Search and iHeartRadio go into the Live Radio list")
 	-- The titles, read as artist and title (cleanTitle); the song's picture from iHeart itself
 	-- (IHeartRadioApplet.lua, _trackPicture), Standalone Radio's lookup only when iHeart has none; no song,
 	-- no picture asked for.
@@ -165,6 +147,7 @@ end
 
 
 function registerApplet(meta)
+	addRows(meta)
 	-- Standalone Radio registers at its own moment, so the arrangement is tried every 5 s for the boot's first
 	-- two minutes and stops once it holds.
 	pcall(function()
@@ -174,7 +157,7 @@ function registerApplet(meta)
 			tries = tries + 1
 			local ok, done = pcall(arrange, meta)
 			if not ok then
-				log:warn("IHeartRadio: the Live Radio rows failed: ", tostring(done))
+				log:warn("IHeartRadio: the titles failed: ", tostring(done))
 			end
 			if (ok and done) or tries >= 24 then
 				timer:stop()

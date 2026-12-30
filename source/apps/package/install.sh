@@ -16,7 +16,7 @@
 # again; 5 the apps volume is ready: send the package files to /mnt/sbdata/.standaloneradioapps/payload and run again.
 #
 # Where things go: the applet tree, the files laid over firmware files and SDL_image on the apps volume
-# (the UBI volume named sbdata, 521 blocks, mounted at /mnt/sbdata); the boot guard, its helpers, the catalog, the watchdog
+# (the UBI volume named sbdata, up to 521 blocks, mounted at /mnt/sbdata); the boot guard, its helpers, the catalog, the watchdog
 # setting and the SDL_image start setting in /etc; one marked block in /etc/init.d/rcS.local, written at step 2 so
 # that no guard starts while the install changes the radio; the package's own folder /etc/standaloneradioapps
 # (VERSION, a copy of this installer, the receipt, own/ with the small originals, and the switch "on", written
@@ -72,11 +72,14 @@ MOUNTS=$R/proc/mounts
 FWMNT=$R/tmp/standaloneradioapps-fw
 FWDEV=/dev/mtdblock:cramfs
 VOL_NAME=sbdata
+# the size of a new apps volume where the flash has the room; check_volume makes it smaller where it has not
 VOL_LEBS=521
-# the least an apps volume made by something else must have: the apps, an update of them beside the old ones, and a
-# firmware file
+# the least an apps volume must have: the apps, an update of them beside the old ones, and a firmware file
 VOL_MIN=430
 VMNT=$R/tmp/standaloneradioapps-vol
+# KB that an install needs on an apps volume in use, and the pictures the interface keeps there
+VOL_ROOM=30720
+PICTURES=$R/mnt/sbdata/cache/svg-render
 LEB=129024
 MIN_IO=2048
 KERNEL=2.6.26.8-rt16
@@ -307,7 +310,7 @@ check_volume() {
 		VOLPLAN=adopt
 	else
 		[ -z "`vol_field $VOL_ID 4`" ] && [ -z "`vol_named $VOL_NAME`" ] || stop "the radio's flash partitions could not be read"
-		[ "$U_FREE" -ge "$VOL_LEBS" ] || stop "not enough free room in the flash: $U_FREE blocks free, $VOL_LEBS needed"
+		[ "$U_FREE" -ge "$VOL_MIN" ] || stop "not enough free room in the flash: $U_FREE blocks free, $VOL_MIN needed"
 		# the radio's own updater must still have room for a firmware image of today's size: it frees the backup slot
 		k=`vol_named kernel`; c=`vol_named cramfs`
 		[ -n "$k" ] && [ -n "$c" ] || stop "the flash has no volumes named kernel and cramfs"
@@ -316,9 +319,15 @@ check_volume() {
 			b=`vol_named $v`
 			[ -n "$b" ] && freed=`expr $freed + $b`
 		done
-		left=`expr $U_FREE - $VOL_LEBS + $freed`
 		need=`expr $k + $c`
+		left=`expr $U_FREE - $VOL_MIN + $freed`
 		[ $left -ge $need ] || stop "with the apps volume the radio's firmware updater would lack room ($left blocks for an image of $need)"
+		# as large as fits beside such an image and 10 blocks more, for a larger one later, and with 26 blocks left free:
+		# a kernel is written beside the one in use. Never above the full size
+		room=`expr $U_FREE + $freed - $need - 10`
+		[ `expr $U_FREE - 26` -ge $room ] || room=`expr $U_FREE - 26`
+		[ $room -ge $VOL_MIN ] || room=$VOL_MIN
+		[ $room -ge $VOL_LEBS ] || VOL_LEBS=$room
 		# the updater opens partitions 0 to 9 only: the boot loader and the flash as a whole, the volumes that stay, the
 		# apps volume, and the new firmware's two
 		stay=`echo "$U_VOLS" | awk '$4 != "" && $4 !~ /^(kernel|cramfs)_(bak|upg)$/ { n++ } END { print n + 0 }'`
@@ -396,6 +405,33 @@ stock_path() {
 	/mnt/sbdata/firmware/*/*) sr=${1#/mnt/sbdata/firmware/}; echo "/${sr#*/}" ;;
 	*) echo "$1" ;;
 	esac
+}
+
+vol_free() { df -k $VOL 2>/dev/null | awk 'NR > 1 { l = l " " $0 } END { n = split(l, f); if (n >= 6) print f[n - 2] }'; }
+kb_of() { [ ! -e "$1" ] || du -sk "$1" 2>/dev/null | awk '{ print $1 }'; }
+
+check_room() {
+	# an apps volume in use: the package, the new applet tree beside the old one and the copies need this much
+	# (measured with 1.0.22: 11, 15 and at most 4 MB). What an install that was cut off left there counts as room
+	# (it is used or replaced), and the stored pictures (they are deleted when the room is needed, and made again)
+	[ $VOLPLAN = adopt ] && volume_at $VOL || return 0
+	vf=`vol_free`
+	[ -n "$vf" ] || stop "the free space on the radio could not be read (df)"
+	[ $vf -lt $VOL_ROOM ] || return 0
+	for d in $STAGE $VOL/applets.new $VOL/applets.old $PICTURES; do
+		dk=`kb_of $d`
+		vf=`expr $vf + ${dk:-0}`
+	done
+	[ $vf -ge $VOL_ROOM ] || stop "The radio does not have enough free space. `expr $VOL_ROOM / 1024` MB is required, `expr $vf / 1024` MB is free."
+}
+
+make_room() {
+	# before the package is copied to the volume
+	vf=`vol_free`
+	[ -n "$vf" ] && [ $vf -lt $VOL_ROOM ] || return 0
+	rm -rf $VOL/applets.new
+	[ ! -d $PICTURES ] || find $PICTURES -type f -exec rm -f {} \;
+	say "apps volume: `vol_free` KB free"
 }
 
 # ---- checks --------------------------------------------------------------------------------------------------
@@ -487,6 +523,7 @@ EOF
 	free=`df -k $ETC 2>/dev/null | awk 'NR > 1 { l = l " " $0 } END { n = split(l, f); if (n >= 6) print f[n - 2] }'`
 	[ -n "$free" ] || stop "the free space on the radio could not be read (df)"
 	[ $free -ge $need ] || stop "not enough space in the radio's writable layer: $free KB free, $need KB needed"
+	check_room
 	# what is on the radio now
 	KIND="a stock radio"
 	if [ -f $HOME_DIR/VERSION ]; then KIND="Standalone Radio Apps `sed -n 1p $HOME_DIR/VERSION | awk '{ print $4 }'` (upgrade)"
@@ -776,7 +813,12 @@ EOF
 		receipt "firmware files /mnt/sbdata/firmware/$TAG"
 	fi
 	[ ! -d $F.old ] || trash $F.old
-	# folders of other builds stay (a radio moved back to that build finds them)
+	# the folders of other builds: the applet tree is made for this firmware now, so a radio moved back to another build
+	# gets its files from the install it needs there
+	for d in $VOL/firmware/*; do
+		[ "$d" != $F ] && [ -f $d/.binds ] && [ -f $d/.package ] || continue
+		trash $d
+	done
 	mkdir -p $VOL/sdl_image || fail "could not make $VOL/sdl_image"
 	for n in libSDL_image-1.2.so.0 libjpeg.so.8 libpng12.so.0; do
 		same $VOL/sdl_image/$n $STAGE/payload/mnt/sbdata/sdl_image/$n && continue
@@ -946,6 +988,7 @@ install_pkg() {
 	make_volume
 	step "4 mount the apps volume"
 	mount_volume
+	make_room
 	step "5 stage the package on the volume"
 	stage
 	step "6 keep the originals; copy what will be replaced to the pull folder"
@@ -994,10 +1037,23 @@ strip_server() {
 	sed -e 's/serverInit={[^}]*},//g' -e 's/serverName="[^"]*",//g' -e 's/serverUuid="[^"]*",//g' -e 's/\["127\.0\.0\.1"\]="127\.0\.0\.1",//g' "$1" > "$1.new" && mv "$1.new" "$1"
 }
 
+saver_off() {
+	# The package Weather, which does not run without the apps, chosen as screen saver: the radio's own ones again.
+	# Without them a radio that is switched off shows no clock.
+	f=$SETTINGS/ScreenSavers.lua
+	[ -f $f ] && grep -q '"Weather:' $f || return 0
+	sed -e 's/whenOff="Weather:[^"]*"/whenOff="Clock:openDetailedClockBlack"/' -e 's/whenStopped="Weather:[^"]*"/whenStopped="false:false"/' \
+		-e 's/whenPlaying="Weather:[^"]*"/whenPlaying="NowPlaying:openScreensaver"/' $f > $f.new && mv $f.new $f || fail "could not change $f"
+}
+
 remove_settings() {
 	# "Remove everything": the apps' settings, sign-ins and caches; the three server settings as they were before
 	# (the kept original, else Base's own .pre-standalonebase copy, else with the server entries taken out). Run
 	# again in the second part, because the interface may write its settings once more when it stops.
+	saver_off
+	# station lists and logos that packages before 1.0.22 kept among the settings (up to several MB): not copied, the
+	# copies may go to the RAM disk
+	rm -rf $R/etc/squeezeplay/userpath/StandaloneRadio/cache
 	for n in $APP_SETTINGS; do
 		for p in /etc/squeezeplay/userpath/settings/$n.lua /etc/squeezeplay/userpath/$n; do
 			[ -e $R$p ] || continue
@@ -1123,6 +1179,7 @@ uninstall_pkg() {
 	[ ! -d $OWN ] || pull /etc/standaloneradioapps/own
 	step "3 /etc"
 	if [ -n "$KEPT" ]; then say "done by the earlier Remove"; else etc_off; fi
+	saver_off
 	if [ -z "$KEEPVOL" ]; then
 		step "4 settings, sign-ins, caches, Standalone Base's data"
 		remove_settings

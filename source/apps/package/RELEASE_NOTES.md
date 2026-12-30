@@ -1,8 +1,8 @@
-# Release Notes — Standalone Radio Apps 1.0.16
+# Release Notes — Standalone Radio Apps 1.0.23
 
 | | |
 |---|---|
-| Version | 1.0.16 |
+| Version | 1.0.23 |
 | Supported devices | UE Smart Radio, Squeezebox Radio |
 | Required firmware | Community Firmware 9.0.2 r17160 or newer |
 | Installation | UE Smart Radio Toolkit, or manually (see `README.md` in the package) |
@@ -32,7 +32,8 @@ corrected versions.
 - Sources: My Radio Stations, iHeartRadio, TuneIn, Radio Browser, RadioFeeds UK & Ireland and SiriusXM.
 - Search covers iHeartRadio, Radio Browser and TuneIn. On a radio signed in to SiriusXM, it also returns SiriusXM
   channels, by name or by channel number.
-- Radio Browser: Search, Popular, All stations, and selection by country.
+- TuneIn: Search, Trending, Local Radio, Music, Talk, Sports, By Location, By Language and Podcasts.
+- Radio Browser: Search, Popular, Genres, All stations, and selection by country.
 - Press and hold a station to save it to My Radio Stations or to Preset 1 to 6.
 - The preset buttons play their stations.
 
@@ -96,6 +97,10 @@ corrected versions.
 - Web Access provides a configuration page served by the radio. A browser is paired with a code shown on the radio.
 - The configuration page includes: Virtual Radio (the radio's display and controls in the browser), management of My
   Radio Stations, system performance, system logs, applets, configuration backup and restore, and firmware updates.
+- Resolves an issue where the alarm's Fade In did not reach the set volume.
+- Resolves an issue where the alarm did not return to the chosen station after Snooze.
+- Resolves an issue where the apps could not be installed on a radio with less free space.
+- Resolves an issue where station lists could fill the storage for settings.
 
 ## Home Menu
 
@@ -103,11 +108,12 @@ corrected versions.
 - Live Radio contains My Radio Stations, Search, iHeartRadio, TuneIn, Radio Browser, RadioFeeds UK & Ireland and
   SiriusXM.
 - On-Demand contains LiveOne, Pandora, SoundCloud and Bandcamp.
+- Press and hold the knob on a row to move it.
 
 ## Component Versions
 
-Standalone Base 0.1.38, Standalone Radio 0.1.32, SiriusXM 0.1.71, iHeartRadio 0.1.18, Pandora 0.1.22, LiveOne 0.1.29,
-AirPlay 0.1.46, SoundCloud 0.1.2, Bandcamp 0.1.2.
+Standalone Base 0.1.40, Standalone Radio 0.1.39, SiriusXM 0.1.71, iHeartRadio 0.1.19, Pandora 0.1.22, LiveOne 0.1.29,
+AirPlay 0.1.47, SoundCloud 0.1.2, Bandcamp 0.1.2.
 
 ## Installation
 

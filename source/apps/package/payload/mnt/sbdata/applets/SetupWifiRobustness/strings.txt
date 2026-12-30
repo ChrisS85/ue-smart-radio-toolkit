@@ -51,4 +51,4 @@ MAXPERF_ENABLE
 	EN	Enable 'Power Maxperf'
 
 MAXPERF_HOWTO
-	EN	Setting 'Power Maxperf' restores this default option set in the original firmware. It may trigger WiFi issues, so set this only if investigating WiFi behaviour.
+	EN	Turns Wi-Fi power saving off. On by default with the Custom Wi-Fi Package. Without that package it may cause Wi-Fi issues.

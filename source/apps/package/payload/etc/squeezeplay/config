@@ -9,14 +9,17 @@ case "$1" in start)
 			echo $((UESR_N + 1)) > $UESR_D/.starts
 			sync
 			export LD_LIBRARY_PATH=$UESR_D
-			(
-				sleep 120
-				p=$(cat /var/run/squeezeplay.pid 2>/dev/null)
-				[ -n "$p" ] && kill -0 "$p" 2>/dev/null && rm -f $UESR_D/.starts && sync
-			) </dev/null >/dev/null 2>&1 &
 		else
 			logger -t sdl_image "$UESR_N unfinished starts; using the firmware's libraries"
 		fi
+		# a start that lasts: the count is over, or after the firmware's libraries ours are tried once more
+		(
+			sleep 120
+			p=$(cat /var/run/squeezeplay.pid 2>/dev/null)
+			[ -n "$p" ] && kill -0 "$p" 2>/dev/null || exit
+			if [ "$UESR_N" -lt 2 ]; then rm -f $UESR_D/.starts; else echo 1 > $UESR_D/.starts; fi
+			sync
+		) </dev/null >/dev/null 2>&1 &
 	fi
 	;;
 esac

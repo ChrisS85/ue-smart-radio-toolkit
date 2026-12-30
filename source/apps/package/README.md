@@ -1,8 +1,8 @@
-# Standalone Radio Apps 1.0.16
+# Standalone Radio Apps 1.0.23
 
 | | |
 |---|---|
-| Version | 1.0.16 |
+| Version | 1.0.23 |
 | Supported devices | UE Smart Radio, Squeezebox Radio |
 | Required firmware | Community Firmware 9.0.2 r17160 or newer |
 
@@ -12,7 +12,7 @@ Standalone Radio Apps adds streaming apps that run on the radio without a music 
 Radio, SiriusXM, iHeartRadio, Pandora, LiveOne, SoundCloud, Bandcamp and AirPlay. It also updates the home menu and
 icons and replaces several firmware programs with corrected versions.
 
-Component versions: Base 0.1.38, Radio 0.1.32, SiriusXM 0.1.71, iHeartRadio 0.1.18, Pandora 0.1.22, LiveOne 0.1.29, AirPlay 0.1.46, SoundCloud 0.1.2, Bandcamp 0.1.2.
+Component versions: Base 0.1.40, Radio 0.1.39, SiriusXM 0.1.71, iHeartRadio 0.1.19, Pandora 0.1.22, LiveOne 0.1.29, AirPlay 0.1.47, SoundCloud 0.1.2, Bandcamp 0.1.2.
 
 AirPlay uses a 5-second start buffer. Sound starts about 5 seconds after playback starts on the sending device, and
 again after a pause or a skip.
@@ -32,7 +32,7 @@ version of the package is then required.
 
 ### UE Smart Radio Toolkit
 
-1. Copy `standaloneradioapps-1.0.16.zip` to the Toolkit's Packages folder.
+1. Copy `standaloneradioapps-1.0.23.zip` to the Toolkit's Packages folder.
 2. Select the radio. On the Apps card, click Select package and choose this package.
 3. Click the Install or Update button. The radio restarts when the installation is complete.
 
