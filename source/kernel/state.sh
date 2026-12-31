@@ -18,7 +18,7 @@
 # The judgment is the Toolkit's (radiolink kernel.rs, state). Where the package's installer has never run (no volume
 # named kernel_prev) the kernel volume is not read at all, since one pass over it took 11 s on a radio that was
 # playing: the kernel is judged by the build line of the kernel that runs alone (the Modified kernel's three builds,
-# or the Original), and restart= is never said. Where kernel_prev exists, as install.sh --state judges: what the
+# or the Original), and restart= is never said. Where kernel_prev exists, or after an install until the restart (1.0.10), as install.sh --state judges: what the
 # kernel volume holds (the package's Modified kernel or one of its earlier builds, or the Original kernel), then
 # whether the kernel that runs is that one. The volume is read in one pass, as the Toolkit's own reading does
 # (kernel.rs, volume_script): the md5 of its first bytes at the Modified kernel's size, then the md5 of the bytes from
@@ -45,7 +45,7 @@ SKIP=777
 COUNT=3
 FROM=1057
 LEN=8184
-MOD_NAME='Modified kernel 1.0.9 (2.6.26.8-rt16 hf)'
+MOD_NAME='Modified kernel 1.0.10 (2.6.26.8-rt16 hf)'
 EARLIER_NAME='Modified kernel (2.6.26.8-rt16 hf)'
 ORIG_NAME='Community 9.0.2 kernel (Original)'
 
@@ -118,6 +118,8 @@ for d in $R/sys/class/ubi/ubi0_*; do
 	[ "$n" = kernel ] && K=${d##*ubi0_}
 	[ "$n" = kernel_prev ] && { KO=yes; KP=${d##*ubi0_}; }
 done
+# 1.0.10: no kernel is kept any more; install.sh leaves this mark in the memory until the restart
+[ -f $R/tmp/kernelpkg.restart ] && KO=yes
 # 1.0.7: a kernel volume on number 5, the number Standalone Radio Apps needs for its own volume (an earlier package's
 # installer could put one there on a radio without the apps): said as update=yes, since installing the kernel again
 # moves it to another number; a Modified kernel is then named without the package's number, as an earlier build is

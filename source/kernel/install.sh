@@ -9,8 +9,8 @@
 #
 # How it works. The radio's flash holds its kernel in a volume named "kernel". The kernel asked for is written to a
 # new volume, read back and compared with the package's checksum, and only then given the name "kernel" in one step;
-# the kernel the radio had keeps its volume under the name "kernel_prev" (one earlier kernel is kept, an older one is
-# removed). The radio uses the new kernel after its next restart. The backup firmware, the root file systems and the
+# the kernel the radio had is then removed, and so is one that an earlier package kept (kernel_prev): both kernels are in
+# the package. The radio uses the new kernel after its next restart. The backup firmware, the root file systems and the
 # boot loader are never written.
 #
 # A firmware update replaces the kernel with the one of that firmware. Run this script again afterwards.
@@ -163,18 +163,14 @@ check() {
 	EARLIER_LINE="the radio has an earlier build of the $MOD_NAME; installing puts the build of package $VER on it"
 }
 
-# what an interrupted run left behind: an unfinished new volume; a kernel set aside whose new name was not given yet
+# what an interrupted run left behind: an unfinished new volume; the kernel that was replaced
 tidy() {
 	rmvol kernel_new
 	rmvol kernel_drop
-	o=`vol_of kernel_old`
-	if [ -n "$o" ]; then
-		if [ -z "`vol_of kernel_prev`" ]; then
-			$UBI/ubirename /dev/ubi0 kernel_old kernel_prev >/dev/null || stop "could not rename the volume kernel_old"
-			PARTWAY=1
-		else
-			rmvol kernel_old
-		fi
+	# what packages before 1.0.10 kept or left: never without a kernel in place
+	if [ -n "`vol_of kernel`" ]; then
+		rmvol kernel_old
+		rmvol kernel_prev
 	fi
 }
 
@@ -183,7 +179,7 @@ put() {
 	want=$1
 	if [ $want = modified ]; then img="$HERE/Image"; wsize=$SIZE; wmd5=$MD5; else img="$HERE/Image.original"; wsize=$OWN_SIZE; wmd5=$OWN_MD5; fi
 	if [ $IS = unknown ] && [ -z "$ACCEPT" ]; then
-		stop "the radio's kernel is neither the $ORIG_NAME nor the $MOD_NAME; add --accept-unknown to replace it (it is kept on the radio as kernel_prev); nothing is changed"
+		stop "the radio's kernel is neither the $ORIG_NAME nor the $MOD_NAME; add --accept-unknown to replace it (it is not kept on the radio); nothing is changed"
 	fi
 	tidy
 	# 0.1.5: the leftovers of an earlier run are tidied away; a refusal from here until the new volume exists leaves
@@ -198,7 +194,6 @@ put() {
 	SAME=; ON5=
 	if [ $IS = $want ] && { [ $want = original ] || [ -n "$EXACT" ]; }; then SAME=1; fi
 	[ "$K" = $APPS_ID ] && ON5=kernel
-	[ "`vol_of kernel_prev`" = $APPS_ID ] && ON5=kernel_prev
 	if [ -n "$SAME" ] && [ -z "$ON5" ]; then
 		say "the radio already has the `name_of $want`; nothing to do"
 		state
@@ -230,17 +225,10 @@ put() {
 		stop "the kernel did not read back as written (the new volume is removed); the radio's kernel is untouched"
 	fi
 	say "written and read back equal"
-	# one step: the new volume becomes "kernel"; the kernel the radio had is set aside; an older kept one is marked
-	# for removal
-	if [ -n "$SAME" ] && [ "$ON5" = kernel ]; then
-		# 1.0.7: the same kernel on a volume of another number: the copy on the apps volume's number is marked for
-		# removal, and the kept kernel (kernel_prev) stays as it is
-		$UBI/ubirename /dev/ubi0 kernel kernel_drop kernel_new kernel >/dev/null || stop "the rename failed; the radio's kernel is still in place"
-	elif [ -n "`vol_of kernel_prev`" ]; then
-		$UBI/ubirename /dev/ubi0 kernel_prev kernel_drop kernel kernel_old kernel_new kernel >/dev/null || stop "the rename failed; the radio's kernel is still in place"
-	else
-		$UBI/ubirename /dev/ubi0 kernel kernel_old kernel_new kernel >/dev/null || stop "the rename failed; the radio's kernel is still in place"
-	fi
+	# one step: the new volume becomes "kernel", and the one the radio had is marked for removal
+	$UBI/ubirename /dev/ubi0 kernel kernel_drop kernel_new kernel >/dev/null || stop "the rename failed; the radio's kernel is still in place"
+	# until the restart the volume holds another kernel than the one that runs: state.sh reads it then (in memory only)
+	echo $want 2>/dev/null > $R/tmp/kernelpkg.restart
 	# kept as before 0.1.5: the volumes are in a state this script did not foresee, so running it again is not known
 	# to be the way on
 	[ "`vol_of kernel`" = "$n" ] || { echo "STOP: after the rename the volumes are not as expected; run sh install.sh --state"; exit 1; }
@@ -250,7 +238,7 @@ put() {
 	if [ -n "$SAME" ] && [ "$ON5" = kernel ]; then
 		say "the radio has the `name_of $want` (package $VER) on a volume of another number; number $APPS_ID is free for the apps volume"
 	else
-		say "the radio has the `name_of $want` (package $VER); the kernel it had is kept as kernel_prev"
+		say "the radio has the `name_of $want` (package $VER); the kernel it had is removed"
 	fi
 	say "it is used after the next restart (type: reboot)"
 	IS=$want

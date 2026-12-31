@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Version | 1.0.9 |
+| Version | 1.0.10 |
 | Supported devices | UE Smart Radio, Squeezebox Radio |
 | Required firmware | Community Firmware 9.0.2 r17160 or newer, SSH enabled |
 
@@ -12,7 +12,7 @@ This package installs one of two Linux 2.6.26.8-rt16 kernels:
 
 | Kernel | Description |
 |---|---|
-| Modified kernel 1.0.9 (2.6.26.8-rt16 hf) | The Community Firmware 9.0.2 r17160 kernel with three corrections to SDIO interrupt handling, the interface used by the Wi-Fi chip. Tested with the Custom Wi-Fi Package; not tested with the firmware's own Wi-Fi driver. |
+| Modified kernel 1.0.10 (2.6.26.8-rt16 hf) | The Community Firmware 9.0.2 r17160 kernel with three corrections to SDIO interrupt handling, the interface used by the Wi-Fi chip. Tested with the Custom Wi-Fi Package; not tested with the firmware's own Wi-Fi driver. |
 | Community 9.0.2 kernel (Original) | The unmodified kernel supplied with Community Firmware 9.0.2 r17160. |
 
 The Modified kernel is optional. The Custom Wi-Fi Package works with either kernel: its driver contains workarounds for
@@ -25,17 +25,17 @@ firmware. See "Recovery".
 
 ### UE Smart Radio Toolkit
 
-1. Copy `kernel-1.0.9.zip` to the Toolkit's Packages folder.
+1. Copy `kernel-1.0.10.zip` to the Toolkit's Packages folder.
 2. Select the radio. On the Kernel card, click Select package and choose a kernel.
 3. Click the Install button. The radio restarts when the installation is complete.
 
 ### Manual
 
-Unpack `kernel-1.0.9.zip`, copy the folder `kernel-1.0.9` to the radio and run the installer:
+Unpack `kernel-1.0.10.zip`, copy the folder `kernel-1.0.10` to the radio and run the installer:
 
-    scp -O -r kernel-1.0.9 root@<radio address>:/tmp/
+    scp -O -r kernel-1.0.10 root@<radio address>:/tmp/
     ssh root@<radio address>
-    cd /tmp/kernel-1.0.9
+    cd /tmp/kernel-1.0.10
     sh install.sh --check
     sh install.sh
     reboot
@@ -54,8 +54,7 @@ The new kernel is used after the next restart. `/tmp` is cleared by a restart; c
 ## Installation Process
 
 The installer writes the kernel to a new flash volume, reads it back, compares it with the checksum in `VERSION`, and
-then makes it the active kernel in a single step. The previous kernel is kept on the radio as `kernel_prev`; one
-previous kernel is kept.
+then makes it the active kernel in a single step. The previous kernel is then removed.
 
 The installer does not write the backup firmware (`kernel_bak`, `cramfs_bak`), the root file systems, the apps volume
 or the boot loader.
@@ -88,7 +87,7 @@ firmware from there.
 
 - `install.sh`: installer.
 - `VERSION`: version, sizes and checksums verified by the installer.
-- `Image`: Modified kernel 1.0.9 (2.6.26.8-rt16 hf).
+- `Image`: Modified kernel 1.0.10 (2.6.26.8-rt16 hf).
 - `Image.original`: Community 9.0.2 kernel (Original), as in the Community Firmware 9.0.2 r17160 image.
 - `source/kernel/`: the three corrections as patches (`series` gives the order) and the kernel configuration.
 - `package.ini`, `state.sh`, `MD5SUMS`: used by the UE Smart Radio Toolkit.

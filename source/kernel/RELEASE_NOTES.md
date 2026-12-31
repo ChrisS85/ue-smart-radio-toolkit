@@ -1,15 +1,15 @@
-# Release Notes — Kernel Package 1.0.9
+# Release Notes — Kernel Package 1.0.10
 
 | | |
 |---|---|
-| Version | 1.0.9 |
+| Version | 1.0.10 |
 | Supported devices | UE Smart Radio, Squeezebox Radio |
 | Required firmware | Community Firmware 9.0.2 r17160 or newer |
 | Modified kernel | Tested with the Custom Wi-Fi Package; not tested with the firmware's own Wi-Fi driver |
 
 ## Summary
 
-The Kernel Package contains two Linux 2.6.26.8-rt16 kernels for Community Firmware 9.0.2 r17160 and newer: Modified kernel 1.0.9
+The Kernel Package contains two Linux 2.6.26.8-rt16 kernels for Community Firmware 9.0.2 r17160 and newer: Modified kernel 1.0.10
 (2.6.26.8-rt16 hf) and Community 9.0.2 kernel (Original). The Original kernel is the unmodified kernel supplied with
 Community Firmware 9.0.2 r17160. The Modified kernel is that kernel with three corrections to SDIO interrupt handling, the
 interface used by the Wi-Fi chip. The corrections resolve a hang when the Wi-Fi driver is unloaded and a loss of Wi-Fi
@@ -33,6 +33,7 @@ card interrupts that lasted until the radio was restarted. One kernel is install
 
 ## Other Changes
 
+- The previous kernel is no longer kept on the radio.
 - Read-only diagnostic counters under `/sys/module/mx_sdhci/parameters/`: `cint_isr_count` (card interrupts received
   with the signal enabled), `cint_without_en` (card interrupts received with the signal disabled), `cint_w1c_total`,
   `cint_w1c_dat1_low` and `cint_w1c_busy` (clears of a latched card interrupt when the interrupt is enabled, total,
