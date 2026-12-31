@@ -1,7 +1,15 @@
-# StreamPlayer.lua.diff: the changes from standalone-radio-0.9.18 0.9.18, StreamPlayer.lua, to the published standaloneradioapps-1.0.16/payload/mnt/sbdata/applets/StandaloneRadio/StreamPlayer.lua
+# StreamPlayer.lua.diff: the changes from standalone-radio-0.9.18 0.9.18, StreamPlayer.lua, to the published standaloneradioapps-1.0.23/payload/mnt/sbdata/applets/StandaloneRadio/StreamPlayer.lua
 --- a/StreamPlayer.lua
-+++ b/standaloneradioapps-1.0.16/payload/mnt/sbdata/applets/StandaloneRadio/StreamPlayer.lua
-@@ -17,20 +17,46 @@
++++ b/standaloneradioapps-1.0.23/payload/mnt/sbdata/applets/StandaloneRadio/StreamPlayer.lua
+@@ -2,6 +2,7 @@
+ local require = require
+ local appletManager = appletManager
+ 
++local io = require("io")
+ local math = require("math")
+ local string = require("string")
+ 
+@@ -17,20 +18,46 @@
  local OpmlClient = require("applets.StandaloneRadio.OpmlClient")
  local HlsMetadata = require("applets.StandaloneRadio.HlsMetadata")
  local decode = require("squeezeplay.decode")
@@ -51,7 +59,7 @@
  
  local CODEC_DECODERS = {
      ["aac_mp4"] = { mode="a", accept="audio/mp4,audio/x-m4a,*/*", sampleSize="5" },
-@@ -52,6 +78,19 @@
+@@ -52,6 +79,19 @@
  	local codec = string.lower(tostring(station and station.codec or "mp3"))
  	codec = string.gsub(codec, "^%s*(.-)%s*$", "%1")
  	return CODEC_DECODERS[codec] or CODEC_DECODERS["mp3"]
@@ -71,7 +79,7 @@
  end
  
  
-@@ -80,6 +119,8 @@
+@@ -80,6 +120,8 @@
  		audioUnderrunRecovered = false,
  		ownsPlayback = false,
  		httpsProxyStatus = options.httpsProxyStatus,
@@ -80,7 +88,7 @@
  	}, StreamPlayer)
  	player.resolver = Resolver.new({
  		log = options.log,
-@@ -110,6 +151,7 @@
+@@ -110,6 +152,7 @@
  
  function StreamPlayer:_resetAudioRecovery()
  	self.audioUnderrunRecovered = false
@@ -88,7 +96,7 @@
  end
  
  
-@@ -227,6 +269,24 @@
+@@ -227,6 +270,24 @@
      end
  
  	local playback = self.hookedPlayback
@@ -113,7 +121,7 @@
  	local audioUnderrun = status.audioState & DECODE_UNDERRUN ~= 0
  	local outputUnderrun = playback and playback.sentOutputUnderrunEvent
  	if not audioUnderrun and not outputUnderrun then
-@@ -234,21 +294,64 @@
+@@ -234,21 +295,64 @@
  	else
  		local threshold = tonumber(playback and playback.decodeThreshold) or 2048
  		local buffered = tonumber(status.decodeFull) or 0
@@ -184,7 +192,7 @@
  	local station = self.desiredStation
  	if not station or self.intentionalStop or self.paused or self.episodeEOF or self.pendingStation or self.reconnectTimer then
  		self:_resetWatchdog()
-@@ -317,7 +420,36 @@
+@@ -317,7 +421,36 @@
  end
  
  
@@ -221,7 +229,7 @@
  	if not self.desiredStation or not self.playbackActive or type(data) ~= "string" then
  		return
  	end
-@@ -512,12 +644,11 @@
+@@ -512,12 +645,11 @@
  
  				if status and status >= 200 and status < 300 then
  				self.log:info("StandaloneRadio: redirect probe final URL=", UrlTransport.redact(station.url))
@@ -238,7 +246,15 @@
  						end
  					end
  					self:_finishRedirectProbe(token, station, callback)
-@@ -581,197 +712,161 @@
+@@ -551,6 +683,7 @@
+ 
+ 
+ function StreamPlayer:_resolveStreamRedirect(station, generation, callback)
++	if station.appFile then return callback(station) end   -- custom: a file on the radio (_feedFile)
+ 	if self.playlistResolver and self.playlistResolver.cancelPlaylist then self.playlistResolver:cancelPlaylist() end
+ 	self.redirectProbeToken = (self.redirectProbeToken or 0) + 1
+ 	local token = self.redirectProbeToken
+@@ -581,197 +714,161 @@
  	self.hlsMetadata:start(session,self.generation)
  end
  
@@ -362,7 +378,7 @@
 +		return false
 +	end
 +	if self.ownsPlayback and self.desiredStation and self.desiredStation.episode and opcode=="STAT" then
-+		if packet.event=="STMu" then self:stop();return true, true end -- audio drained, not merely network EOF
++		if packet.event=="STMu" then self.stopReason="ended";self:stop();self.stopReason=nil;return true, true end -- audio drained, not merely network EOF
 +		if packet.event=="STMn" then self:stop("FAILED");return true, true end
 +	end
 +	if opcode == "META" then
@@ -585,7 +601,12 @@
  
  	self.hookedPlayback = playback
  	self.log:info("StandaloneRadio: ICY and disconnect hooks installed")
-@@ -783,6 +878,7 @@
+@@ -779,10 +876,11 @@
+ 
+ 
+ function StreamPlayer:_begin(station, reconnect)
+-    self.paused=false;self.episodeEOF=false;self.lastPosition=nil
++    self.paused=false;self.episodeEOF=false;self.lastPosition=nil;self.stopReason=nil
      if station.episode then station.position_ms=0 end
  	if self.hlsMetadata then self.hlsMetadata:stop() end
  	self:_cancelReconnect()
@@ -593,7 +614,7 @@
  	self.ownsPlayback = true
  	self.generation = self.generation + 1
  	local generation = self.generation
-@@ -878,7 +974,11 @@
+@@ -878,7 +976,11 @@
  				"Accept: " .. decoder.accept .. "\r\n" ..
  				(playStation.hls and ("X-SB-HLS-Codec: " .. (decoder.mode == "a" and "aac" or "mp3") .. "\r\n") or "") ..
  				"Cache-Control: no-cache\r\n\r\n"
@@ -605,7 +626,43 @@
  			playback.threshold = 0
  			playback.sentResume = false
  			playback.sentResumeDecoder = false
-@@ -924,6 +1024,7 @@
+@@ -899,11 +1001,35 @@
+ 			)
+ 			self.pendingStation = nil
+ 			self.log:info("StandaloneRadio: decoder started codec=", tostring(playStation.codec), " mode=", decoder.mode)
++			if playStation.appFile then return self:_feedFile(playback, playStation) end   -- custom
+ 			playback:_streamConnect(ip, networkStation.port)
+ 		end)
+ 		end):addTask()
+ 	end)
+ 	return true
++end
++
++
++-- custom: a sound file in the folder of another app (SoundPlay.lua). The whole file goes into the firmware's stream
++-- buffer (3 MB) and is played as an episode that has arrived. Only `connect` makes a stream object, which has the
++-- feeding function; nothing is sent on it.
++function StreamPlayer:_feedFile(playback, station)
++	playback:_setSource("stream")
++	local buffer = Stream:connect("127.0.0.1", station.port)
++	local file = io.open(station.appFile, "rb")
++	local part = file and file:read(16384)
++	while part do
++		buffer:feedFromLua(part)
++		part = file:read(16384)
++	end
++	if file then file:close() end
++	buffer:setStreaming(false)   -- nothing more comes; without it the end is never told
++	buffer:disconnect()
++	self.episodeEOF = true
++	self.playbackActive = true
++	self:_powerKeepaliveTick()
++	self:_notifyState(station, "PLAYING", false)
++	self.callbacks.onConnected(station, self.stationGeneration)
+ end
+ 
+ 
+@@ -924,6 +1050,7 @@
  	self.playbackActive = false
  	self:_resetWatchdog()
  	self:_resetAudioRecovery()
@@ -613,3 +670,14 @@
  	self:_stopPlayback()
  	if self.lastStation then
  		self:_notifyState(self.lastStation, state or "STOPPED", false)
+@@ -948,7 +1075,9 @@
+ 
+ 
+ function StreamPlayer:pause()
+-    if not self.desiredStation or not self.desiredStation.episode then return self:stop() end
++    if not self.desiredStation or not self.desiredStation.episode then
++        self.stopReason="paused";self:stop();self.stopReason=nil;return   -- custom: the reason is told to another app
++    end
+     if not self.playbackActive or self.paused then return end
+     self.paused=true;decode:pauseAudio(0)
+     self:_notifyState(self.desiredStation,"PAUSED",false)

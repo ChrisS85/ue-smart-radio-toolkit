@@ -4,7 +4,7 @@
 |---|---|
 | Supported devices | Logitech UE Smart Radio, Logitech Squeezebox Radio |
 | Required firmware | Community Firmware 9.0.2 r17160 or newer (download link below) |
-| Installation | UE Smart Radio Toolkit 1.1.72 for Windows (included) and Linux (built from source) |
+| Installation | UE Smart Radio Toolkit 1.1.89 for Windows (included) and Linux (built from source) |
 
 ## Overview
 
@@ -16,7 +16,7 @@ The software also includes heavily modified versions of the Atheros AR6002 Wi-Fi
 kernel modifications. They provide a stable Wi-Fi connection with current home Wi-Fi routers.
 
 The UE Smart Radio Toolkit, a program for Windows and Linux, installs the firmware and the packages on the radio over the local
-network. It also backs up and restores a radio.
+network. It also backs up and restores a radio. Apps made by others can be added.
 
 ![UE Smart Radio Toolkit with a radio selected](docs/images/toolkit-radios.png)
 
@@ -66,11 +66,22 @@ the stream to Standalone Radio, which plays it like a radio station.
 
 | Component | Version | Description |
 |---|---|---|
-| UE Smart Radio Toolkit | 1.1.72 | Program for Windows and Linux. Finds the radios on the local network, reports what is installed on each, installs and removes firmware and packages, backs up and restores a radio. |
-| Standalone Radio Apps | 1.0.16 | Package installed on the radio. Adds Live Radio, iHeartRadio, SiriusXM, LiveOne, Pandora, SoundCloud, Bandcamp, AirPlay and Standalone Base, and updates the Home menu and icons. |
-| Custom Wi-Fi Package | 2.2.1.385_hf | Package installed on the radio. Installs an updated Wi-Fi driver and updated Wi-Fi chip firmware. Resolves playback stalls, reconnect delays and dropouts. |
-| Kernel Package | 1.0.9 | Optional package installed on the radio. Installs a Linux kernel with three corrections to SDIO interrupt handling, the interface used by the Wi-Fi chip. Also contains the stock kernel. |
+| UE Smart Radio Toolkit | 1.1.89 | Program for Windows and Linux. Finds the radios on the local network, reports what is installed on each, installs and removes firmware and packages, backs up and restores a radio. |
+| Standalone Radio Apps | 1.0.23 | Package installed on the radio. Adds Live Radio, iHeartRadio, SiriusXM, LiveOne, Pandora, SoundCloud, Bandcamp, AirPlay and Standalone Base, and updates the Home menu and icons. |
+| Custom Wi-Fi Package | 2.2.1.386_hf | Package installed on the radio. Installs an updated Wi-Fi driver and updated Wi-Fi chip firmware. Resolves playback stalls, reconnect delays and dropouts. |
+| Kernel Package | 1.0.10 | Optional package installed on the radio. Installs a Linux kernel with three corrections to SDIO interrupt handling, the interface used by the Wi-Fi chip. Also contains the stock kernel. |
+| Radio Viewer | 0.1.2 | Program for Windows. Shows an app as it looks and sounds on the radio. No radio is required. |
+| Kitchen Timer | 1.0.0 | Package installed on the radio. A countdown with music, and a bell or a melody at the end. (Example app for 3rd party packages.) |
+| Weather | 1.0.0 | Package installed on the radio. The weather now and for 7 days. Also a screensaver. (Example app for 3rd party packages.) |
 | Community Firmware | 9.0.2 r17160 or newer | Firmware image for the radio, as published by the Lyrion community. Not modified. |
+
+### Modified Kernel
+
+The Modified kernel is optional. It contains three corrections for the connection to the Wi-Fi chip:
+
+- Resolves an issue where stopping Wi-Fi could hang when the Wi-Fi chip sent a signal at the same moment.
+- Resolves an issue where signals from the Wi-Fi chip could stay off until the radio was restarted.
+- Resolves an issue where stopping Wi-Fi could wait forever, and Wi-Fi could not be used again until the radio was restarted.
 
 ## Compatibility
 
@@ -88,14 +99,17 @@ procedure is described by the Lyrion project: <https://lyrion.org/getting-starte
 
 ## Download
 
-The files are on the [Release page](https://github.com/HieronymusFox/ue-smart-radio-toolkit/releases/tag/v1.1.2).
+The files are on the [Release page](https://github.com/HieronymusFox/ue-smart-radio-toolkit/releases/tag/v1.1.3).
 
 | File | Contents |
 |---|---|
 | `UESmartRadioToolkit.exe` | UE Smart Radio Toolkit for Windows. A single executable. No installation is required. |
-| `wifi-2.2.1.385_hf.zip` | Custom Wi-Fi Package. |
-| `standaloneradioapps-1.0.16.zip` | Standalone Radio Apps. |
-| `kernel-1.0.9.zip` | Kernel Package. |
+| `wifi-2.2.1.386_hf.zip` | Custom Wi-Fi Package. |
+| `standaloneradioapps-1.0.23.zip` | Standalone Radio Apps. |
+| `kernel-1.0.10.zip` | Kernel Package. |
+| `radio-viewer-0.1.2.zip` | Radio Viewer for Windows, with the directions for making an app. |
+| `kitchen-timer-1.0.0.zip` | Kitchen Timer. (Example app for 3rd party packages.) |
+| `weather-1.0.0.zip` | Weather. (Example app for 3rd party packages.) |
 | `versions.txt` | Toolkit version, read by Check for online updates. |
 | `SHA256SUMS` | SHA-256 checksums of the other files. |
 
@@ -106,6 +120,19 @@ firmware image, a file ending in `.bin`.
 The release notes of each component are in [`release/`](release).
 
 ## Installation
+
+### What to Install
+
+| Step | Card | | Purpose |
+|---|---|---|---|
+| 1 | Backup | Recommended | A copy of the radio on the PC |
+| 2 | Wi-Fi update | Recommended | Stable Wi-Fi (Can be used on any firmware version) |
+| 3 | Firmware | Required for the kernel and the apps | 9.0.2 r17160 or newer |
+| 4 | Kernel | Optional | Corrections for the Wi-Fi chip |
+| 5 | Apps | Required for streaming without a server | Live Radio, On-Demand and AirPlay |
+| 6 | 3rd party packages | Optional | Requires Apps. Allows additional packaged applications. (See documentation) |
+
+### Steps
 
 1. On the radio, enable Remote Login: Home > Settings > Advanced > Remote Login > Enable SSH.
 2. On the PC, run `UESmartRadioToolkit.exe`.
@@ -118,6 +145,7 @@ The release notes of each component are in [`release/`](release).
    firmware image, then click Install. On the radio, start the update under Home > Settings > Advanced > Software Update.
 8. Kernel card (optional): click Select package, select the Modified kernel, then click Install.
 9. Apps card: click Select package, select the package, then click Install.
+10. 3rd party packages card (optional): click Select package, select one or more packages, then click Install.
 
 The radio restarts after each installation. Install in the order shown.
 
@@ -173,6 +201,17 @@ The functions of each app are listed in [`release/RELEASE_NOTES_Apps.md`](releas
 |---|---|---|
 | ![Pandora menu](docs/images/radio-app-pandora.png) | ![SoundCloud menu](docs/images/radio-app-soundcloud.png) | ![Bandcamp menu](docs/images/radio-app-bandcamp.png) |
 
+## Making an App
+
+Anyone can make an app for the radio. The directions are in [`making-apps/MAKING_A_PACKAGE.md`](making-apps/MAKING_A_PACKAGE.md).
+
+| | |
+|---|---|
+| Directions | Step by step from the first app to the finished package. Also for use with an AI assistant. |
+| Package checker | Finds mistakes in a package before it is installed. |
+| Radio Viewer | Shows the app on a Windows PC. |
+| Kitchen Timer, Weather | Two complete apps to copy from. |
+
 ## Building From Source
 
 Every released program can be rebuilt from this repository and public sources, and compared with the released file:
@@ -209,7 +248,9 @@ it replaces the modified files and the apps stop working. Updates are provided a
 |---|---|
 | [`CHANGELOG.md`](CHANGELOG.md) | Each release and the versions of its components. |
 | [`release/`](release) | The release notes and checksums of the downloads on the Release page. |
+| [`making-apps/`](making-apps) | Directions, package checker, an example app, Kitchen Timer and Weather. |
 | [`source/toolkit/`](source/toolkit) | Source of the UE Smart Radio Toolkit (Rust). |
+| [`source/viewer/`](source/viewer) | Source of Radio Viewer (Rust, Lua). |
 | [`source/apps/`](source/apps) | Source of Standalone Radio Apps: the package files, the helper programs (C) and the modified Standalone Base programs. |
 | [`source/wifi/`](source/wifi) | Source of the Custom Wi-Fi Package: the driver, the chip firmware and the scripts. |
 | [`source/kernel/`](source/kernel) | Source of the Kernel Package: three kernel patches, the kernel configuration and the installer. |

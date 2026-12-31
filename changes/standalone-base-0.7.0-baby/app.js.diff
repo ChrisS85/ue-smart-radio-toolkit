@@ -1,6 +1,6 @@
-# app.js.diff: the changes from standalone-base-0.7.0-baby 0.7.0, app.js, to the published standaloneradioapps-1.0.16/payload/mnt/sbdata/applets/StandaloneBase/app.js
+# app.js.diff: the changes from standalone-base-0.7.0-baby 0.7.0, app.js, to the published standaloneradioapps-1.0.23/payload/mnt/sbdata/applets/StandaloneBase/app.js
 --- a/app.js
-+++ b/standaloneradioapps-1.0.16/payload/mnt/sbdata/applets/StandaloneBase/app.js
++++ b/standaloneradioapps-1.0.23/payload/mnt/sbdata/applets/StandaloneBase/app.js
 @@ -3,7 +3,7 @@
  const url={overview:'/overview-information',installed:'/installed-applets',applets:'/api/applets',settings:'/webserver-settings',stations:'/api/radio/stations',radio:'/api/radio'};
  async function load(u,o){const r=await fetch(u,o),j=await r.json().catch(()=>({}));if(r.status===401&&window.showPairing){window.showPairing();throw new Error('Browser pairing required')}if(!r.ok)throw new Error(j.error||'Request failed ('+r.status+')');return j}

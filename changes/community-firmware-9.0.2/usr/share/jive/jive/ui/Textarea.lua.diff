@@ -1,6 +1,6 @@
-# Textarea.lua.diff: the changes from community-firmware-9.0.2 9.0.2 r17160, /usr/share/jive/jive/ui/Textarea.lua, to the published standaloneradioapps-1.0.16/payload/mnt/sbdata/firmware/9.0.2_r17160/usr/share/jive/jive/ui/Textarea.lua
+# Textarea.lua.diff: the changes from community-firmware-9.0.2 9.0.2 r17160, /usr/share/jive/jive/ui/Textarea.lua, to the published standaloneradioapps-1.0.23/payload/mnt/sbdata/firmware/9.0.2_r17160/usr/share/jive/jive/ui/Textarea.lua
 --- a/usr/share/jive/jive/ui/Textarea.lua
-+++ b/standaloneradioapps-1.0.16/payload/mnt/sbdata/firmware/9.0.2_r17160/usr/share/jive/jive/ui/Textarea.lua
++++ b/standaloneradioapps-1.0.23/payload/mnt/sbdata/firmware/9.0.2_r17160/usr/share/jive/jive/ui/Textarea.lua
 @@ -46,6 +46,22 @@
  
  -- stuff we use

@@ -1,7 +1,7 @@
-# IKCONFIG.diff: the changes from community-firmware-9.0.2 9.0.2 r17160, zImage/IKCONFIG, to the published kernel-1.0.9/source/kernel/config-2.6.26.8-rt16
+# IKCONFIG.diff: the changes from community-firmware-9.0.2 9.0.2 r17160, zImage/IKCONFIG, to the published kernel-1.0.10/source/kernel/config-2.6.26.8-rt16
 # zImage/IKCONFIG is the kernel configuration the stock kernel carries (CONFIG_IKCONFIG; /proc/config.gz on a radio).
 --- a/zImage/IKCONFIG
-+++ b/kernel-1.0.9/source/kernel/config-2.6.26.8-rt16
++++ b/kernel-1.0.10/source/kernel/config-2.6.26.8-rt16
 @@ -1,7 +1,7 @@
  #
  # Automatically generated make config: don't edit

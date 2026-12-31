@@ -1,6 +1,6 @@
-# HomeMenu.lua.diff: the changes from community-firmware-9.0.2 9.0.2 r17160, /usr/share/jive/jive/ui/HomeMenu.lua, to the published standaloneradioapps-1.0.16/payload/mnt/sbdata/firmware/9.0.2_r17160/usr/share/jive/jive/ui/HomeMenu.lua
+# HomeMenu.lua.diff: the changes from community-firmware-9.0.2 9.0.2 r17160, /usr/share/jive/jive/ui/HomeMenu.lua, to the published standaloneradioapps-1.0.23/payload/mnt/sbdata/firmware/9.0.2_r17160/usr/share/jive/jive/ui/HomeMenu.lua
 --- a/usr/share/jive/jive/ui/HomeMenu.lua
-+++ b/standaloneradioapps-1.0.16/payload/mnt/sbdata/firmware/9.0.2_r17160/usr/share/jive/jive/ui/HomeMenu.lua
++++ b/standaloneradioapps-1.0.23/payload/mnt/sbdata/firmware/9.0.2_r17160/usr/share/jive/jive/ui/HomeMenu.lua
 @@ -102,11 +102,17 @@
  				function()
  					--only do timer when we know "home press" is power (still might be missing from INACTIVE handling if shortcuts changed recently) 
@@ -24,3 +24,16 @@
  					else
  						obj.window:setButtonAction("lbutton", "home_title_left_press", "home_title_left_hold", "soft_reset", true)
  					end
+@@ -540,7 +546,12 @@
+ 		return EVENT_CONSUME
+ 	end
+ 	if item.iconStyle then
++		-- custom: a row that is added again, in another place, keeps its own picture
++		local picture = item.icon and item.icon.getImage and item.icon:getImage()
+ 		item.icon = Icon(item.iconStyle)
++		if picture then
++			item.icon:setValue(picture)
++		end
+ 	end
+ 	if not item.weight then
+ 		item.weight = 100

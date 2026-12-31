@@ -11,7 +11,7 @@ in the cache under the name the build scripts look for:
   git repositories          <cache>/<name>.git, a bare clone holding every pinned commit
   single files ("file")     <cache>/files/<component>/<file name>, checked by SHA-256
   crates.io packages        <cache>/crates/<name>-<version>.crate, checked by the Cargo.lock checksum
-  the SiriusXM reference    <cache>/sxm.py (no download address: give it in a --local folder)
+  the SiriusXM reference    <cache>/sxm.py, its stream constant checked by SHA-256
   the Toolkit's crates      <cache>/cargo-home, filled by `cargo fetch --locked` (build_toolkit.cmd --cache <folder>)
 
 Each source is taken from the cache when it is already there (CACHED), else from a --local folder (found by file
@@ -104,7 +104,7 @@ def needed():
             elif kind == "file":
                 for fpath, sha in d["files"].items():
                     base = fpath.rsplit("/", 1)[-1]
-                    add(("member", name, fpath), {"kind": "member", "label": "%s %s" % (name, fpath), "url": None,
+                    add(("member", name, fpath), {"kind": "member", "label": "%s %s" % (name, fpath), "url": d.get("addresses", {}).get(fpath),
                                                   "sha256": sha, "names": {base},
                                                   "target": "files/%s/%s" % (name, base),
                                                   "covered": [a["component"] for a in d.get("same_bytes_in", [])],
@@ -267,7 +267,9 @@ def get_sxm(item, opts, index):
             os.makedirs(opts["cache"], exist_ok=True)
             shutil.copyfile(cand, target)
             return "LOCAL", cand
-    return "FAILED", "no download address; put sxm.py (with the stream constant HELPERS.md names) in a --local folder"
+    if opts["offline"]:
+        return "FAILED", "not in a --local folder, and --offline (%s)" % build_helpers.SXM["url"]
+    return "FETCHED", common.fetch(build_helpers.SXM, opts)
 
 
 def get_cargo(item, opts, index):
@@ -286,7 +288,7 @@ def get_cargo(item, opts, index):
 
 
 def get_member(item, opts, index, results):
-    how, where = get_file(dict(item, url=None), opts, index)
+    how, where = get_file(item, opts, index)
     if how != "FAILED":
         return how, where
     ok = [c for c in item["covered"] if results.get(c) not in (None, "FAILED")]

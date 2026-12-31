@@ -189,7 +189,7 @@ CRC; the radio's kernel refuses a module whose CRCs differ from its own.
 
 The safe way to try a module is in place of the package's module, with the package installed, so that the
 package's load script and its automatic fallback to the radio's own driver and firmware are in place (see the
-package's `README.md`, "Which Driver and Firmware Start, and the Automatic Fallback").
+package's `README.md`, "If the Package Does Not Start").
 
 1. Install the package with `install.sh` as the package's `README.md` describes, and check that it runs.
 2. Copy your module to the radio and put it in place of the package's module, then reboot:

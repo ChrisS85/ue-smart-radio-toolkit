@@ -1,6 +1,6 @@
-# StandaloneBaseNowPlaying.lua.diff: the changes from standalone-radio-0.9.18 0.9.18, StandaloneBaseNowPlaying.lua, to the published standaloneradioapps-1.0.16/payload/mnt/sbdata/applets/StandaloneRadio/StandaloneBaseNowPlaying.lua
+# StandaloneBaseNowPlaying.lua.diff: the changes from standalone-radio-0.9.18 0.9.18, StandaloneBaseNowPlaying.lua, to the published standaloneradioapps-1.0.23/payload/mnt/sbdata/applets/StandaloneRadio/StandaloneBaseNowPlaying.lua
 --- a/StandaloneBaseNowPlaying.lua
-+++ b/standaloneradioapps-1.0.16/payload/mnt/sbdata/applets/StandaloneRadio/StandaloneBaseNowPlaying.lua
++++ b/standaloneradioapps-1.0.23/payload/mnt/sbdata/applets/StandaloneRadio/StandaloneBaseNowPlaying.lua
 @@ -85,6 +85,8 @@
  		timerFactory = options.timerFactory,
  		isPlaybackOwner = options.isPlaybackOwner,

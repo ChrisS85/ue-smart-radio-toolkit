@@ -1,6 +1,6 @@
-# AlarmSnoozeApplet.lua.diff: the changes from community-firmware-9.0.2 9.0.2 r17160, /usr/share/jive/applets/AlarmSnooze/AlarmSnoozeApplet.lua, to the published standaloneradioapps-1.0.16/payload/mnt/sbdata/applets/AlarmSnooze/AlarmSnoozeApplet.lua
+# AlarmSnoozeApplet.lua.diff: the changes from community-firmware-9.0.2 9.0.2 r17160, /usr/share/jive/applets/AlarmSnooze/AlarmSnoozeApplet.lua, to the published standaloneradioapps-1.0.23/payload/mnt/sbdata/applets/AlarmSnooze/AlarmSnoozeApplet.lua
 --- a/usr/share/jive/applets/AlarmSnooze/AlarmSnoozeApplet.lua
-+++ b/standaloneradioapps-1.0.16/payload/mnt/sbdata/applets/AlarmSnooze/AlarmSnoozeApplet.lua
++++ b/standaloneradioapps-1.0.23/payload/mnt/sbdata/applets/AlarmSnooze/AlarmSnoozeApplet.lua
 @@ -27,6 +27,17 @@
  local iconbar           = iconbar
  local jiveMain          = jiveMain
@@ -53,7 +53,17 @@
  	log:warn("*** Alarm: soundFallbackAlarm()")
  	self.alarmVolume = 43 -- forget fade in stuff, just do it - it's an alarm!
  	-- cache previous volume setting
-@@ -658,6 +689,11 @@
+@@ -649,6 +680,9 @@
+ 		appletManager:callService("setCurrentPlayer", self.localPlayer)
+ 	end
+ 
++	-- custom: what another app plays gives way to every alarm, also without Standalone Base
++	pcall(function() appletManager:getAppletInstance("StandaloneRadio"):alarmStarts() end)
++
+ 	appletManager:callService("deactivateScreensaver")
+ 	
+ 	-- this method is called when the alarm time is hit
+@@ -658,6 +692,11 @@
  	self:_startDecodeStatePoller()
  
  	local alarmTimeoutSeconds = self.localPlayer:getAlarmTimeoutSeconds() or ( 60 * 60 ) -- defaults to 1 hour

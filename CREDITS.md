@@ -70,7 +70,8 @@ to their authors and remain under their licenses.
 | Atheros AR6kSDK 2.2.1.151 | 2.2.1.151 | GPL-2.0 | Custom Wi-Fi Package. Corrections in this later SDK release were carried back to the driver. <https://github.com/tjstyle/AR6kSDK-CAF> |
 | squeezebox-bootstrap, by ssbrandsma | as published | MIT | UE Smart Radio Toolkit. The firmware offer (discovery, slimproto, Comet, HTTP) is a port of its server parts. <https://github.com/ssbrandsma/squeezebox-bootstrap> |
 | Notes on Wi-Fi stability problems, by mw9 | SqueezeOS issue 25 | - | Custom Wi-Fi Package. Its finding that the chip cuts long beacons led to passive scanning. <https://github.com/ralph-irving/squeezeos/issues/25> |
-| egui and eframe, and the Rust crates in `source/toolkit/Cargo.lock` | as locked | MIT or Apache-2.0, per crate | UE Smart Radio Toolkit. Not modified. |
+| SqueezePlay for Windows | 9.0.0 r1597 | BSD-3-Clause; its libraries under their own licenses | Radio Viewer. One byte of `squeezeplay.exe` is changed (`source/viewer/kit.py`). License texts: `LICENSES.txt` in the download. <https://github.com/ralph-irving/squeezeplay> |
+| egui and eframe, and the Rust crates in `source/toolkit/Cargo.lock` and `source/viewer/Cargo.lock` | as locked | MIT or Apache-2.0, per crate | UE Smart Radio Toolkit, Radio Viewer. Not modified. |
 
 License texts of the components shipped in Standalone Radio Apps are in the package's `NOTICES` and `COPYING` files.
 The GPL-2.0 text for the Wi-Fi and kernel packages is in each package's `COPYING` file.

@@ -39,7 +39,7 @@
 <text x="850.0" y="54.5" font-size="14" font-weight="600" fill="#333333" text-anchor="middle" dominant-baseline="central">Phone</text>
 <text x="850.0" y="71.5" font-size="12" fill="#333333" text-anchor="middle" dominant-baseline="central" opacity="0.85">AirPlay sender</text>
 <rect x="1000" y="30" width="360" height="66" rx="8" fill="#ffffff" stroke="#9a9a9a" stroke-dasharray="5 4"/>
-<text x="1180.0" y="54.5" font-size="14" font-weight="600" fill="#333333" text-anchor="middle" dominant-baseline="central">Windows PC</text>
+<text x="1180.0" y="54.5" font-size="14" font-weight="600" fill="#333333" text-anchor="middle" dominant-baseline="central">Windows or Linux PC</text>
 <text x="1180.0" y="71.5" font-size="12" fill="#333333" text-anchor="middle" dominant-baseline="central" opacity="0.85">UE Smart Radio Toolkit, over SSH</text>
 <rect x="50" y="182" width="200" height="110" rx="8" fill="#fde6dc" stroke="#cf7b57"/>
 <text x="150.0" y="220.0" font-size="14" font-weight="600" fill="#5a1e08" text-anchor="middle" dominant-baseline="central">Lua interface</text>
@@ -165,7 +165,7 @@
 <text x="150.0" y="962.5" font-size="12" fill="#222222" text-anchor="middle" dominant-baseline="central" opacity="0.85">ARM926, no floating point</text>
 <rect x="260" y="916" width="230" height="76" rx="8" fill="#fde6dc" stroke="#cf7b57"/>
 <text x="375.0" y="937.0" font-size="14" font-weight="600" fill="#5a1e08" text-anchor="middle" dominant-baseline="central">AR6002 Wi-Fi chip</text>
-<text x="375.0" y="954.0" font-size="12" fill="#5a1e08" text-anchor="middle" dominant-baseline="central" opacity="0.85">firmware: 102 functions</text>
+<text x="375.0" y="954.0" font-size="12" fill="#5a1e08" text-anchor="middle" dominant-baseline="central" opacity="0.85">firmware: 103 functions</text>
 <text x="375.0" y="971.0" font-size="12" fill="#5a1e08" text-anchor="middle" dominant-baseline="central" opacity="0.85">corrected</text>
 <rect x="500" y="916" width="380" height="76" rx="8" fill="#eeeeee" stroke="#9a9a9a"/>
 <text x="690.0" y="937.0" font-size="14" font-weight="600" fill="#222222" text-anchor="middle" dominant-baseline="central">NAND flash (UBI volumes)</text>

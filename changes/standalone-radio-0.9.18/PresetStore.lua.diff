@@ -1,7 +1,7 @@
-# PresetStore.lua.diff: the changes from standalone-radio-0.9.18 0.9.18, PresetStore.lua, to the published standaloneradioapps-1.0.16/payload/mnt/sbdata/applets/StandaloneRadio/PresetStore.lua
+# PresetStore.lua.diff: the changes from standalone-radio-0.9.18 0.9.18, PresetStore.lua, to the published standaloneradioapps-1.0.23/payload/mnt/sbdata/applets/StandaloneRadio/PresetStore.lua
 --- a/PresetStore.lua
-+++ b/standaloneradioapps-1.0.16/payload/mnt/sbdata/applets/StandaloneRadio/PresetStore.lua
-@@ -102,6 +102,53 @@
++++ b/standaloneradioapps-1.0.23/payload/mnt/sbdata/applets/StandaloneRadio/PresetStore.lua
+@@ -102,6 +102,54 @@
  end
  
  
@@ -18,6 +18,7 @@
 +	radiofeeds = true,      -- RadioFeeds (OpmlClient.lua)
 +	custom = true,          -- a custom OPML list's stations (OpmlClient.lua, OpmlProviders.lua "custom")
 +	iheart = true,          -- iHeartRadio live stations (IHeartRadioApplet.lua); their handler finds the id again
++	app = true,             -- the station of another app, saved as a preset; what an app plays does not come here
 +	siriusxm = true,        -- SiriusXM channels: the address is this radio's own relay (SiriusXMApplet.lua)
 +}
 +

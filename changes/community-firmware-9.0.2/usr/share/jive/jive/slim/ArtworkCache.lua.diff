@@ -1,6 +1,6 @@
-# ArtworkCache.lua.diff: the changes from community-firmware-9.0.2 9.0.2 r17160, /usr/share/jive/jive/slim/ArtworkCache.lua, to the published standaloneradioapps-1.0.16/payload/mnt/sbdata/firmware/9.0.2_r17160/usr/share/jive/jive/slim/ArtworkCache.lua
+# ArtworkCache.lua.diff: the changes from community-firmware-9.0.2 9.0.2 r17160, /usr/share/jive/jive/slim/ArtworkCache.lua, to the published standaloneradioapps-1.0.23/payload/mnt/sbdata/firmware/9.0.2_r17160/usr/share/jive/jive/slim/ArtworkCache.lua
 --- a/usr/share/jive/jive/slim/ArtworkCache.lua
-+++ b/standaloneradioapps-1.0.16/payload/mnt/sbdata/firmware/9.0.2_r17160/usr/share/jive/jive/slim/ArtworkCache.lua
++++ b/standaloneradioapps-1.0.23/payload/mnt/sbdata/firmware/9.0.2_r17160/usr/share/jive/jive/slim/ArtworkCache.lua
 @@ -20,7 +20,9 @@
  
  

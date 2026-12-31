@@ -1,6 +1,6 @@
-# SlimProto.lua.diff: the changes from community-firmware-9.0.2 9.0.2 r17160, /usr/share/jive/jive/net/SlimProto.lua, to the published standaloneradioapps-1.0.16/payload/mnt/sbdata/firmware/9.0.2_r17160/usr/share/jive/jive/net/SlimProto.lua
+# SlimProto.lua.diff: the changes from community-firmware-9.0.2 9.0.2 r17160, /usr/share/jive/jive/net/SlimProto.lua, to the published standaloneradioapps-1.0.23/payload/mnt/sbdata/firmware/9.0.2_r17160/usr/share/jive/jive/net/SlimProto.lua
 --- a/usr/share/jive/jive/net/SlimProto.lua
-+++ b/standaloneradioapps-1.0.16/payload/mnt/sbdata/firmware/9.0.2_r17160/usr/share/jive/jive/net/SlimProto.lua
++++ b/standaloneradioapps-1.0.23/payload/mnt/sbdata/firmware/9.0.2_r17160/usr/share/jive/jive/net/SlimProto.lua
 @@ -710,9 +710,24 @@
  end
  

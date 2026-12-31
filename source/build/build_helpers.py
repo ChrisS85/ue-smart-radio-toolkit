@@ -12,8 +12,8 @@ Work folder layout:
   out/                                the library, its objects and the five programs
 
 sxmrelay carries the fixed stream constant of the SiriusXM reference client (sxm.py of the andrew0/SiriusXM
-project). The file is taken from sxm-reference=<file>, or found as sxm.py or andrew0_sxm.py in a --local folder;
-the constant read from it is checked by its SHA-256 before use.
+project). The file is taken from sxm-reference=<file>, found as sxm.py or andrew0_sxm.py in a --local folder, or
+downloaded; the constant read from it is checked by its SHA-256 before use.
 
 The library's file names are compiled in with the separators of the computer that builds, so the released bytes
 are reproduced on Windows only.
@@ -34,6 +34,9 @@ MBED_PLACE = "third_party/mbedtls/mbedtls-3.6.7"
 # The version and date text the released sxmrelay shows (its status page and log); they are part of its bytes.
 SXM_VERSION = "0.1.71"
 SXM_DATE = "2026-12-02"
+# The SiriusXM reference client.
+SXM = {"name": "sxm-reference", "kind": "archive", "sha256": "9409c15a610f906e8870a912d1c0ce40cc90feeb7c19c7a5c6e3427f789b4518",
+       "url": "https://raw.githubusercontent.com/andrew0/SiriusXM/072640023315ebd916cdb9a09b9238fe47026c04/sxm.py"}
 # SHA-256 of the stream constant (the base64 text) in the reference client.
 SXM_KEY_SHA256 = "a742336b4f77db28f9419279db7cd7bcaca7e9250d793c6e17a051b902edb70e"
 
@@ -139,7 +142,8 @@ def sxm_constant(opts):
     candidates.append(os.path.join(opts["cache"], "sxm.py"))          # where fetch_all.py puts it
     for name in ("sxm.py", "andrew0_sxm.py"):
         candidates += list(common._find_local(name, opts["local"]))
-    for path in candidates:
+    for path in candidates + [None]:
+        path = path or common.fetch(SXM, opts)          # none at hand: downloaded
         try:
             with open(path, encoding="utf-8") as f:
                 m = re.search(r"HLS_AES_KEY\s*=\s*base64\.b64decode\('([A-Za-z0-9+/=]+)'\)", f.read())
@@ -148,8 +152,7 @@ def sxm_constant(opts):
         if m and hashlib.sha256(m.group(1).encode("ascii")).hexdigest() == SXM_KEY_SHA256:
             common.say("SXM: stream constant taken from %s" % path)
             return m.group(1)
-    raise common.Failed("the SiriusXM reference client (sxm.py) with the expected stream constant was not found; "
-                        "give it with sxm-reference=<file> or a --local folder")
+    raise common.Failed("the SiriusXM reference client (sxm.py) does not have the expected stream constant")
 
 
 def build(opts):

@@ -1,8 +1,8 @@
-# Release Notes — UE Smart Radio Toolkit 1.1.72
+# Release Notes — UE Smart Radio Toolkit 1.1.89
 
 | | |
 |---|---|
-| Version | 1.1.72 |
+| Version | 1.1.89 |
 | Platform | Windows. Linux, built from source (`source/toolkit/BUILDING.md`). |
 | Supported devices | UE Smart Radio, Squeezebox Radio |
 | Requirements | The radio and the PC on the same network. Remote Login (SSH) enabled on the radio. |
@@ -35,8 +35,10 @@ The Toolkit installs the package files located in the `Packages` folder of its d
 | Firmware | Community Firmware image (`.bin`) | Install |
 | Kernel | Kernel Package (`kernel-<version>.zip`) | Install either kernel in the package |
 | Apps | Standalone Radio Apps (`standaloneradioapps-<version>.zip`) | Install, update, remove |
+| 3rd party packages | Packages made by others (`.zip`) | Install, update, remove |
 
 - Each card reports the installed version and indicates when the folder contains a newer one.
+- Several 3rd party packages can be installed at the same time, with one restart.
 - A package file copied to the folder while the Toolkit is open is listed automatically.
 - Check for online updates downloads new packages and, on Windows, a new version of the Toolkit.
 - Files that an installation replaces on the radio are saved on the PC in the `Changes` folder.
@@ -51,6 +53,8 @@ The Toolkit installs the package files located in the `Packages` folder of its d
 - A backup continues after a lost connection.
 - A backup can be stopped. A stopped backup is not kept.
 - Restores a backup to the radio. Firmware, Settings and Apps can be selected separately.
+- Resolves an issue where an interrupted Restore or firmware update prevented later installs.
+- Resolves an issue where a backup with another firmware version could not be restored.
 
 ### Data Folder
 
@@ -79,9 +83,9 @@ requests it. Passwords are not saved.
 
 | Package | Version |
 |---|---|
-| Custom Wi-Fi Package | 2.2.1.385_hf |
-| Standalone Radio Apps | 1.0.16 |
-| Kernel Package | 1.0.9 |
+| Custom Wi-Fi Package | 2.2.1.386_hf |
+| Standalone Radio Apps | 1.0.23 |
+| Kernel Package | 1.0.10 |
 | Community Firmware | 9.0.2 r17160 or newer |
 
 Each package lists its own device and firmware requirements in its `README.md`.

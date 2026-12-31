@@ -1,0 +1,21 @@
+# strings.txt.diff: the changes from community-firmware-9.0.2 9.0.2 r17160, /usr/share/jive/applets/SetupFirmwareUpgrade/strings.txt, to the published standaloneradioapps-1.0.23/payload/mnt/sbdata/applets/SetupFirmwareUpgrade/strings.txt
+--- a/usr/share/jive/applets/SetupFirmwareUpgrade/strings.txt
++++ b/standaloneradioapps-1.0.23/payload/mnt/sbdata/applets/SetupFirmwareUpgrade/strings.txt
+@@ -156,7 +156,7 @@
+ 	CS	Stahování
+ 	DA	Henter
+ 	DE	Daten werden heruntergeladen
+-	EN	Downloading
++	EN	Flashing
+ 	ES	Descargando
+ 	FI	Ladataan
+ 	FR	Téléchargement en cours...
+@@ -171,7 +171,7 @@
+ 	CS	Instalace
+ 	DA	Installerer
+ 	DE	Installieren
+-	EN	Installing
++	EN	Verifying
+ 	ES	Instalar
+ 	FI	Asentaminen
+ 	FR	Installation

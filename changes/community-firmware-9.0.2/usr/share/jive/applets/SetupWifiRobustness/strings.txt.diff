@@ -1,6 +1,6 @@
-# strings.txt.diff: the changes from community-firmware-9.0.2 9.0.2 r17160, /usr/share/jive/applets/SetupWifiRobustness/strings.txt, to the published standaloneradioapps-1.0.16/payload/mnt/sbdata/applets/SetupWifiRobustness/strings.txt
+# strings.txt.diff: the changes from community-firmware-9.0.2 9.0.2 r17160, /usr/share/jive/applets/SetupWifiRobustness/strings.txt, to the published standaloneradioapps-1.0.23/payload/mnt/sbdata/applets/SetupWifiRobustness/strings.txt
 --- a/usr/share/jive/applets/SetupWifiRobustness/strings.txt
-+++ b/standaloneradioapps-1.0.16/payload/mnt/sbdata/applets/SetupWifiRobustness/strings.txt
++++ b/standaloneradioapps-1.0.23/payload/mnt/sbdata/applets/SetupWifiRobustness/strings.txt
 @@ -7,6 +7,12 @@
  
  WIFI_ROBUSTNESS_HELP
@@ -14,3 +14,9 @@
  
  ARPWATCH_ENABLE
  	EN	Enable ARP watchdog
+@@ -45,4 +51,4 @@
+ 	EN	Enable 'Power Maxperf'
+ 
+ MAXPERF_HOWTO
+-	EN	Setting 'Power Maxperf' restores this default option set in the original firmware. It may trigger WiFi issues, so set this only if investigating WiFi behaviour.
++	EN	Turns Wi-Fi power saving off. On by default with the Custom Wi-Fi Package. Without that package it may cause Wi-Fi issues.

@@ -1,6 +1,6 @@
-# SetupWifiRobustnessApplet.lua.diff: the changes from community-firmware-9.0.2 9.0.2 r17160, /usr/share/jive/applets/SetupWifiRobustness/SetupWifiRobustnessApplet.lua, to the published standaloneradioapps-1.0.16/payload/mnt/sbdata/applets/SetupWifiRobustness/SetupWifiRobustnessApplet.lua
+# SetupWifiRobustnessApplet.lua.diff: the changes from community-firmware-9.0.2 9.0.2 r17160, /usr/share/jive/applets/SetupWifiRobustness/SetupWifiRobustnessApplet.lua, to the published standaloneradioapps-1.0.23/payload/mnt/sbdata/applets/SetupWifiRobustness/SetupWifiRobustnessApplet.lua
 --- a/usr/share/jive/applets/SetupWifiRobustness/SetupWifiRobustnessApplet.lua
-+++ b/standaloneradioapps-1.0.16/payload/mnt/sbdata/applets/SetupWifiRobustness/SetupWifiRobustnessApplet.lua
++++ b/standaloneradioapps-1.0.23/payload/mnt/sbdata/applets/SetupWifiRobustness/SetupWifiRobustnessApplet.lua
 @@ -36,12 +36,48 @@
  	local arpwatchEnabled  = _fileMatch(confFile, "^arpwatch=on")
  	local filterallEnabled = _fileMatch(confFile, "^filterall=on")

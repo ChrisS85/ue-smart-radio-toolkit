@@ -33,16 +33,9 @@ lacks.
 - Mbed TLS 3.6.7, the release archive `mbedtls-3.6.7.tar.bz2` (SHA-256 in the file). It is unpacked unchanged to
   `third_party/mbedtls/mbedtls-3.6.7` in the work folder. That path is part of the result: the library's file names
   are compiled in relative to the work folder.
-- pithos, at the commit in the file. `pithos/pandora/data.py` holds the partner identity of the Pandora client
-  `android-generic`. The build reads it as data and writes it to `gen/pd_partner.h` for `pdrelay`. The build also
-  computes Blowfish's starting tables (the hexadecimal digits of pi), checks their published first words, and writes
-  them to `gen/pd_tables.h`.
-
-One input is not fetched by the build: `sxm.py` of the andrew0/SiriusXM project on GitHub
-(https://github.com/andrew0/SiriusXM). `sxmrelay` is compiled with that client's fixed stream constant
-(`HLS_AES_KEY`). The build reads the constant from the file and checks it against the SHA-256 in `build_helpers.py`,
-so any copy of the file that carries the same constant will do. Give the file with `sxm-reference=<file>`, or put it
-as `sxm.py` in a folder named with `--local`, or in the `--cache` folder (`fetch_all.py` copies it there).
+- pithos, at the commit in the file. It contains the Pandora partner login required to play Pandora. Details:
+  `source/apps/helpers/pdrelay/BUILDING.md`
+- `sxm.py` from https://github.com/andrew0/SiriusXM. It contains the key required to play SiriusXM.
 
 `sxmrelay` also carries its version and build date as text (`SXM_VERSION`, `SXM_DATE` in `build_helpers.py`); they
 are part of the released bytes.
@@ -50,11 +43,12 @@ are part of the released bytes.
 ## Command
 
 ```
-python source/build/build_helpers.py --work <empty folder> --zig <path to zig.exe> sxm-reference=<path to sxm.py>
+python source/build/build_helpers.py --work <empty folder> --zig <path to zig.exe>
 ```
 
 Options:
 
+- `sxm-reference=<file>`: use this copy of `sxm.py` instead of downloading it.
 - `--local <folder>`: take archives from this folder (found by file name, checked by SHA-256) instead of downloading
   them.
 - `--git pithos=<clone>`: use a local clone of pithos that contains the pinned commit.

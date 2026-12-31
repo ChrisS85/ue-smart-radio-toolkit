@@ -1,6 +1,6 @@
-# SlimServer.lua.diff: the changes from community-firmware-9.0.2 9.0.2 r17160, /usr/share/jive/jive/slim/SlimServer.lua, to the published standaloneradioapps-1.0.16/payload/mnt/sbdata/firmware/9.0.2_r17160/usr/share/jive/jive/slim/SlimServer.lua
+# SlimServer.lua.diff: the changes from community-firmware-9.0.2 9.0.2 r17160, /usr/share/jive/jive/slim/SlimServer.lua, to the published standaloneradioapps-1.0.23/payload/mnt/sbdata/firmware/9.0.2_r17160/usr/share/jive/jive/slim/SlimServer.lua
 --- a/usr/share/jive/jive/slim/SlimServer.lua
-+++ b/standaloneradioapps-1.0.16/payload/mnt/sbdata/firmware/9.0.2_r17160/usr/share/jive/jive/slim/SlimServer.lua
++++ b/standaloneradioapps-1.0.23/payload/mnt/sbdata/firmware/9.0.2_r17160/usr/share/jive/jive/slim/SlimServer.lua
 @@ -534,6 +534,18 @@
  
  	obj.state.version = version

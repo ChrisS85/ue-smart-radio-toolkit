@@ -9,8 +9,7 @@
 `fetch_all.py` downloads every public source the scripts below and `check_changes.py` need into one folder and checks
 each by SHA-256 or git commit (`--list` shows them first; `--local <folder>` and `--git <name>=<clone>` take copies you
 already have). With `--cache <that folder>` each script then builds without the network; `build_kernel.sh`,
-`build_toolkit.cmd` and `build_viewer.cmd` take the same `--cache`. `sxm.py` has no download address: give it to `fetch_all.py` in a
-`--local` folder (`HELPERS.md`).
+`build_toolkit.cmd` and `build_viewer.cmd` take the same `--cache`.
 
 Every program in the released files can be rebuilt from this repository and public sources. The released files
 are attached to the GitHub Release v1.1.3,

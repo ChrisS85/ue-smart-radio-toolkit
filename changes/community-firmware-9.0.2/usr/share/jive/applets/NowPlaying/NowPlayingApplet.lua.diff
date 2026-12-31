@@ -1,6 +1,6 @@
-# NowPlayingApplet.lua.diff: the changes from community-firmware-9.0.2 9.0.2 r17160, /usr/share/jive/applets/NowPlaying/NowPlayingApplet.lua, to the published standaloneradioapps-1.0.16/payload/mnt/sbdata/applets/NowPlaying/NowPlayingApplet.lua
+# NowPlayingApplet.lua.diff: the changes from community-firmware-9.0.2 9.0.2 r17160, /usr/share/jive/applets/NowPlaying/NowPlayingApplet.lua, to the published standaloneradioapps-1.0.23/payload/mnt/sbdata/applets/NowPlaying/NowPlayingApplet.lua
 --- a/usr/share/jive/applets/NowPlaying/NowPlayingApplet.lua
-+++ b/standaloneradioapps-1.0.16/payload/mnt/sbdata/applets/NowPlaying/NowPlayingApplet.lua
++++ b/standaloneradioapps-1.0.23/payload/mnt/sbdata/applets/NowPlaying/NowPlayingApplet.lua
 @@ -1,4 +1,5 @@
  local _assert, pairs, ipairs, tostring, type, setmetatable, tonumber = _assert, pairs, ipairs, tostring, type, setmetatable, tonumber
 +local pcall = pcall   -- used by the in-place refresh in notify_playerTrackChange

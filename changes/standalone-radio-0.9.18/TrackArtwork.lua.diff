@@ -1,6 +1,6 @@
-# TrackArtwork.lua.diff: the changes from standalone-radio-0.9.18 0.9.18, TrackArtwork.lua, to the published standaloneradioapps-1.0.16/payload/mnt/sbdata/applets/StandaloneRadio/TrackArtwork.lua
+# TrackArtwork.lua.diff: the changes from standalone-radio-0.9.18 0.9.18, TrackArtwork.lua, to the published standaloneradioapps-1.0.23/payload/mnt/sbdata/applets/StandaloneRadio/TrackArtwork.lua
 --- a/TrackArtwork.lua
-+++ b/standaloneradioapps-1.0.16/payload/mnt/sbdata/applets/StandaloneRadio/TrackArtwork.lua
++++ b/standaloneradioapps-1.0.23/payload/mnt/sbdata/applets/StandaloneRadio/TrackArtwork.lua
 @@ -1,143 +1,304 @@
 -local pcall, setmetatable, tostring, type = pcall, setmetatable, tostring, type
 -

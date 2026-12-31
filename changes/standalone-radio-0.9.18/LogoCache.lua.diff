@@ -1,0 +1,13 @@
+# LogoCache.lua.diff: the changes from standalone-radio-0.9.18 0.9.18, LogoCache.lua, to the published standaloneradioapps-1.0.23/payload/mnt/sbdata/applets/StandaloneRadio/LogoCache.lua
+--- a/LogoCache.lua
++++ b/standaloneradioapps-1.0.23/payload/mnt/sbdata/applets/StandaloneRadio/LogoCache.lua
+@@ -18,7 +18,8 @@
+ local LogoCache = {}
+ LogoCache.__index = LogoCache
+ 
+-local CACHE_DIR = "/etc/squeezeplay/userpath/StandaloneRadio/cache/logos"
++-- On the apps volume, not among the settings, whose volume holds 8 MB.
++local CACHE_DIR = "/mnt/sbdata/cache/radio/logos"
+ local MAX_BYTES = 512 * 1024
+ local MAX_FILES = 100
+ local NEGATIVE_TTL = 3600

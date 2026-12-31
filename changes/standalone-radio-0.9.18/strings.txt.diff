@@ -1,6 +1,6 @@
-# strings.txt.diff: the changes from standalone-radio-0.9.18 0.9.18, strings.txt, to the published standaloneradioapps-1.0.16/payload/mnt/sbdata/applets/StandaloneRadio/strings.txt
+# strings.txt.diff: the changes from standalone-radio-0.9.18 0.9.18, strings.txt, to the published standaloneradioapps-1.0.23/payload/mnt/sbdata/applets/StandaloneRadio/strings.txt
 --- a/strings.txt
-+++ b/standaloneradioapps-1.0.16/payload/mnt/sbdata/applets/StandaloneRadio/strings.txt
++++ b/standaloneradioapps-1.0.23/payload/mnt/sbdata/applets/StandaloneRadio/strings.txt
 @@ -1,6 +1,10 @@
  STANDALONE_RADIO
 -	EN	Standalone Radio
@@ -13,7 +13,22 @@
  
  STANDALONE_RADIO_STOP
  	EN	Stop
-@@ -173,3 +177,7 @@
+@@ -49,6 +53,14 @@
+ STANDALONE_RADIO_POPULAR
+ 	EN	Popular
+ 	NL	Populair
++
++STANDALONE_RADIO_GENRES
++	EN	Genres
++	NL	Genres
++
++STANDALONE_RADIO_TRENDING
++	EN	Trending
++	NL	Trending
+ 
+ STANDALONE_RADIO_ALL_STATIONS
+ 	EN	All stations
+@@ -173,3 +185,7 @@
  STANDALONE_RADIO_PODCAST_EMPTY
  	EN	No playable episodes
  	NL	Geen afspeelbare afleveringen

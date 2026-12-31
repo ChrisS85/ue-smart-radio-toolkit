@@ -1,6 +1,6 @@
-# ImageRender.lua.diff: the changes from standalone-base-0.7.0-baby 0.7.0, ImageRender.lua, to the published standaloneradioapps-1.0.16/payload/mnt/sbdata/applets/StandaloneBase/ImageRender.lua
+# ImageRender.lua.diff: the changes from standalone-base-0.7.0-baby 0.7.0, ImageRender.lua, to the published standaloneradioapps-1.0.23/payload/mnt/sbdata/applets/StandaloneBase/ImageRender.lua
 --- a/ImageRender.lua
-+++ b/standaloneradioapps-1.0.16/payload/mnt/sbdata/applets/StandaloneBase/ImageRender.lua
++++ b/standaloneradioapps-1.0.23/payload/mnt/sbdata/applets/StandaloneBase/ImageRender.lua
 @@ -27,6 +27,21 @@
      -- Never wrap the local renderer or proxy again.
      local host = url:lower():match("^https?://([^/:]+)")

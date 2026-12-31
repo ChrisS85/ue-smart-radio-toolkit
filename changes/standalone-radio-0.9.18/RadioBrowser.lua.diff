@@ -1,0 +1,122 @@
+# RadioBrowser.lua.diff: the changes from standalone-radio-0.9.18 0.9.18, RadioBrowser.lua, to the published standaloneradioapps-1.0.23/payload/mnt/sbdata/applets/StandaloneRadio/RadioBrowser.lua
+--- a/RadioBrowser.lua
++++ b/standaloneradioapps-1.0.23/payload/mnt/sbdata/applets/StandaloneRadio/RadioBrowser.lua
+@@ -3,6 +3,7 @@
+ local lfs = require("lfs")
+ local string = require("string")
+ local table = require("table")
++local Process = require("jive.net.Process")
+ local RequestHttp = require("jive.net.RequestHttp")
+ local Resolver = require("applets.StandaloneRadio.Resolver")
+ local SocketHttp = require("jive.net.SocketHttp")
+@@ -22,7 +23,9 @@
+ local API_HOST = "all.api.radio-browser.info"
+ local API_BASE = "http://" .. API_HOST
+ local USER_AGENT = "StandaloneRadio/0.9.18"
+-local CACHE_DIR = "/etc/squeezeplay/userpath/StandaloneRadio/cache/stations"
++-- On the apps volume, not among the settings: their volume holds 8 MB, the list of one large country 4 MB.
++local CACHE_DIR = "/mnt/sbdata/cache/radio/stations"
++local OLD_CACHE = "/etc/squeezeplay/userpath/StandaloneRadio/cache"
+ 
+ local PAGE_SIZE = 250
+ local SEARCH_CHUNK_SIZE = 100
+@@ -121,8 +124,25 @@
+ 	if file then pcall(function() file:close() end) end
+ end
+ 
++-- The list of one country is kept: the one read last. What a cut-off refresh left goes too.
++local function keepOnly(code, refreshes)
++	local names = {}
++	if lfs.attributes(CACHE_DIR, "mode") ~= "directory" then return end
++	for name in lfs.dir(CACHE_DIR) do names[#names + 1] = name end
++	for _, name in ipairs(names) do
++		local other = string.match(name, "^station%-cache%-([^%.]+)%.")
++		if other and not refreshes[other] and ((code and other ~= code) or string.match(name, "%.tmp$")) then
++			os.remove(CACHE_DIR .. "/" .. name)
++		end
++	end
++end
++
+ function new(options)
+ 	ensureDir(CACHE_DIR)
++	keepOnly(nil, {})
++	if lfs.attributes(OLD_CACHE, "mode") then
++		Process(jnt, "rm -rf " .. OLD_CACHE):read(function() end)
++	end
+ 	return setmetatable({
+ 		log = options.log, refreshes = {},
+ 		resolver = Resolver.new({ log = options.log }),
+@@ -403,8 +423,10 @@
+ 	local function finish(err)
+ 		if self.refreshes[code] ~= request then return end
+ 		self.refreshes[code] = nil
+-		closeFile(request.file)
++		-- a list that was not written whole does not replace the one there is
++		local closed = request.file:close()
+ 		request.file = nil
++		if not err and not closed then err = "station cache write failed" end
+ 		if err then
+ 			os.remove(request.temporaryPath)
+ 			self.log:warn("StandaloneRadio: refresh country=", code, " failed: ", tostring(err))
+@@ -421,6 +443,7 @@
+ 		local popularSaved, popularErr = self:_writePopular(code, request.popular)
+ 		if not popularSaved then self.log:warn("StandaloneRadio: ", tostring(popularErr)) end
+ 		os.remove(legacyPath(code))
++		keepOnly(code, self.refreshes)
+ 		local directory = {
+ 			countrycode = code, count = request.count,
+ 			path = dataPath(code),
+@@ -448,7 +471,7 @@
+ 					if station then
+ 						local encoded, line = pcall(function() return json.encode(cacheRecord(station)) end)
+ 						if not encoded or not line then finish("station cache encode failed"); return end
+-						request.file:write(line, "\n")
++						if not request.file:write(line, "\n") then finish("station cache write failed"); return end
+ 						request.count = request.count + 1
+ 						self:_addPopular(request.popular, station, 100)
+ 					end
+@@ -480,6 +503,44 @@
+ 	return true
+ end
+ 
++-- custom (build 0.1.33): the most played stations of one genre in a country, read when the genre is opened and not
++-- kept; the answer to an earlier request is dropped once another one is made or cancelGenre is called
++function RadioBrowser:cancelGenre()
++	self.genreSerial = (self.genreSerial or 0) + 1
++end
++
++function RadioBrowser:genreAsync(code, tag, limit, callback)
++	self:cancelGenre()
++	local serial = self.genreSerial
++	if not json then callback(nil, "JSON support unavailable"); return end
++	local url = API_BASE .. "/json/stations/search?countrycode=" .. code
++		.. "&tag=" .. string.gsub(tag, "[^%w]", function(c) return string.format("%%%02X", string.byte(c)) end)
++		.. "&hidebroken=true&order=clickcount&reverse=true&limit=" .. tostring(limit)
++	local target, targetErr = UrlTransport.forRequest(url, self.log)
++	if not target then callback(nil, targetErr or "invalid Radio Browser API URL"); return end
++	self.resolver:resolve(target.host, function(ip)
++		if serial ~= self.genreSerial then return end
++		if not ip then callback(nil, "DNS failed"); return end
++		self:_fetchWithIp(ip, url, function(body, err)
++			if serial ~= self.genreSerial then return end
++			if err then self:cancelGenre(); callback(nil, err); return end
++			-- RequestHttp calls the sink once before the response body is available.
++			if body == nil then return end
++			self:cancelGenre()
++			local ok, page = pcall(function() return json.decode(body) end)
++			if not ok or type(page) ~= "table" then callback(nil, "invalid JSON"); return end
++			local stations = {}
++			for _, item in ipairs(page) do
++				if compatible(item) then stations[#stations + 1] = toStation(item, code) end
++			end
++			self.log:info("StandaloneRadio: genre=", tag, " country=", code, " bytes=", tostring(#body), " stations=", tostring(#stations))
++			page, body = nil, nil
++			collectgarbage("collect")
++			callback(stations)
++		end, { ["Accept"] = "application/json" }, "genreHttp")
++	end)
++end
++
+ function RadioBrowser:recordClick(station)
+ 	if not station or station.source ~= "radiobrowser" or not station.stationuuid or station.stationuuid == "" then return end
+ 	local clickUrl = API_BASE .. "/json/url/" .. station.stationuuid
