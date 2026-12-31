@@ -6,6 +6,11 @@ Radio Apps (UE Smart Radio Toolkit). It browses the server, opens the books hear
 recently at their saved position, and plays them through the firmware's own player
 and Now Playing screen.
 
+Install it from the Toolkit's **3rd party packages** card: copy
+`audiobookshelf-1.0.0.zip` to the packages folder, select it and install. It
+requires UE Smart Radio Toolkit 1.1.80 or newer and Standalone Radio Apps 1.0.21
+or newer on the radio.
+
 What it does
 ------------
 
@@ -72,12 +77,13 @@ Limits worth knowing
 --------------------
 
 - **Resume works inside a file, through a byte range.** The server's `file`
-  endpoint honours `Range`, so Standalone Radio was given two station fields:
-  `rangeStart` (a byte offset to request) and `positionOffsetMs` (where in the
-  file that byte is, added to the reported position). This applet turns the saved
-  position into bytes with the file size from the item detail, and consumes the
-  offset once so a later revisit of the same track starts at its beginning.
-  Without a player that advertises `SUPPORTS_RANGE` it falls back to starting the
+  endpoint honours `Range`, so a patched Standalone Radio was given two station
+  fields: `rangeStart` (a byte offset to request) and `positionOffsetMs` (where in
+  the file that byte is, added to the reported position). This applet turns the
+  saved position into bytes with the file size from the item detail, and consumes
+  the offset once so a later revisit of the same track starts at its beginning.
+  A 3rd-party package cannot patch the Apps package, so an unpatched player does
+  not advertise `SUPPORTS_RANGE`; the applet then falls back to starting the
   containing track at 0 and says so in the log. A byte offset from a time offset
   is exact for constant-bitrate files and slightly off for variable-bitrate ones;
   the decoder resynchronises on the next frame either way.
