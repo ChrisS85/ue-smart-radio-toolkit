@@ -1,0 +1,27 @@
+UPNP_RENDERER
+	EN	UPnP / DLNA renderer
+	DE	UPnP-/DLNA-Renderer
+
+UPNP_ENABLED
+	EN	Enabled
+	DE	Aktiv
+
+UPNP_ON
+	EN	On
+	DE	An
+
+UPNP_OFF
+	EN	Off
+	DE	Aus
+
+UPNP_PORT
+	EN	Port
+	DE	Port
+
+UPNP_URL
+	EN	Description URL
+	DE	Beschreibungs-URL
+
+UPNP_ERROR
+	EN	Error
+	DE	Fehler
